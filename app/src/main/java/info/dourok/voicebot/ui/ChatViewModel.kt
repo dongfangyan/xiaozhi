@@ -1,7 +1,10 @@
 package info.dourok.voicebot.ui
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -14,12 +17,17 @@ import info.dourok.voicebot.OpusStreamPlayer
 import info.dourok.voicebot.data.SettingsRepository
 import info.dourok.voicebot.data.model.DeviceInfo
 import info.dourok.voicebot.data.model.TransportType
+import info.dourok.voicebot.mcp.McpManager
+import info.dourok.voicebot.music.LocalMusicPlayer
 import info.dourok.voicebot.protocol.AbortReason
+import info.dourok.voicebot.protocol.AudioState
 import info.dourok.voicebot.protocol.ListeningMode
 import info.dourok.voicebot.protocol.MqttProtocol
 import info.dourok.voicebot.protocol.Protocol
 import info.dourok.voicebot.protocol.WebsocketProtocol
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,22 +49,38 @@ class ChatViewMode @Inject constructor(
         private const val TAG = "ChatViewModel"
     }
 
+    private val mcpManager = McpManager(context)
+
     private val protocol: Protocol = when (settings.transportType) {
-
         TransportType.MQTT -> {
-            MqttProtocol(context, settings.mqttConfig!!)
+            val cfg = settings.mqttConfig
+            if (cfg != null) {
+                MqttProtocol(context, cfg)
+            } else {
+                WebsocketProtocol(deviceInfo, settings.webSocketUrl ?: "wss://api.tenclass.net/xiaozhi/v1/", "test-token")
+            }
         }
-
         TransportType.WebSockets -> {
-            WebsocketProtocol(deviceInfo, settings.webSocketUrl!!, "test-token")
+            WebsocketProtocol(deviceInfo, settings.webSocketUrl ?: "wss://api.tenclass.net/xiaozhi/v1/", "test-token")
         }
     }
 
     val display = Display()
+    val statusHintFlow = MutableStateFlow("正在连接小智服务器...")
+    val keepScreenOnFlow = MutableStateFlow(true)
+    val deskModeFlow = MutableStateFlow(true)
+    val useRobotFaceFlow = MutableStateFlow(true)
+    val deskThemeNameFlow = MutableStateFlow(
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .getString("desk_theme", "CYBER_CYAN") ?: "CYBER_CYAN"
+    )
+
     var encoder: OpusEncoder? = null
     var decoder: OpusDecoder? = null
     var recorder: AudioRecorder? = null
     var player: OpusStreamPlayer? = null
+    private var recordingJob: Job? = null
+    private var playbackJob: Job? = null
     var aborted: Boolean = false
     var keepListening: Boolean = true
     val deviceStateFlow = MutableStateFlow(DeviceState.IDLE)
@@ -67,35 +91,65 @@ class ChatViewMode @Inject constructor(
         }
 
     init {
+        startSession()
+        observeProtocolEvents()
+    }
 
+    private fun startSession() {
         deviceState = DeviceState.STARTING
+        statusHintFlow.value = "正在连接小智服务器..."
 
         viewModelScope.launch {
-            //FIXME start before checking the version
             protocol.start()
             deviceState = DeviceState.CONNECTING
-            if (protocol.openAudioChannel()) {
-                protocol.sendStartListening(ListeningMode.AUTO_STOP)
-                withContext(Dispatchers.IO) {
-                    launch {
-                        val sampleRate = 24000
-                        val channels = 1
-                        val frameSizeMs = 60
-                        player = OpusStreamPlayer(sampleRate, channels, frameSizeMs)
-                        decoder = OpusDecoder(sampleRate, channels, frameSizeMs)
-                        player?.start(protocol.incomingAudioFlow.map {
-                            deviceState = DeviceState.SPEAKING
-                            decoder?.decode(it)
-                        })
-                    }
-                }
-            } else {
-                Log.e("WS", "Failed to open audio channel")
+            val opened = protocol.openAudioChannel()
+            if (!opened) {
+                Log.e(TAG, "Failed to open audio channel")
+                deviceState = DeviceState.IDLE
+                statusHintFlow.value = "连接失败，点击下方按钮重试或检查设置"
+                return@launch
             }
-            delay(1000)
-            var i = 0
-            // dummy opus audio bytearray
-            launch {
+
+            startAudioPlayback()
+            protocol.sendStartListening(ListeningMode.AUTO_STOP)
+            delay(300)
+            startAudioRecording()
+        }
+    }
+
+    private fun startAudioPlayback() {
+        if (playbackJob?.isActive == true) return
+        playbackJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val sampleRate = 24000
+                val channels = 1
+                val frameSizeMs = 60
+                player = OpusStreamPlayer(sampleRate, channels, frameSizeMs)
+                decoder = OpusDecoder(sampleRate, channels, frameSizeMs)
+                player?.start(protocol.incomingAudioFlow.map {
+                    deviceState = DeviceState.SPEAKING
+                    decoder?.decode(it)
+                })
+            } catch (e: Exception) {
+                Log.e(TAG, "Playback init failed", e)
+                statusHintFlow.value = "音频播放初始化失败: ${e.message}"
+            }
+        }
+    }
+
+    private fun startAudioRecording() {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            deviceState = DeviceState.IDLE
+            statusHintFlow.value = "未授予麦克风权限（仍可使用文字输入）"
+            return
+        }
+        if (recordingJob?.isActive == true) return
+        recordingJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
                 val sampleRate = 16000
                 val channels = 1
                 val frameSizeMs = 60
@@ -104,178 +158,242 @@ class ChatViewMode @Inject constructor(
                 val audioFlow = recorder?.startRecording()
                 val opusFlow = audioFlow?.map { encoder?.encode(it) }
                 deviceState = DeviceState.LISTENING
+                statusHintFlow.value = "我在听，直接说话吧"
                 opusFlow?.collect {
-                    it?.let { protocol.sendAudio(it) }
+                    if (protocol.isAudioChannelOpened() && deviceState == DeviceState.LISTENING) {
+                        it?.let { packet -> protocol.sendAudio(packet) }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Recording init failed", e)
+                deviceState = DeviceState.IDLE
+                statusHintFlow.value = "录音初始化失败: ${e.message}"
+            }
+        }
+    }
+
+    private fun observeProtocolEvents() {
+        viewModelScope.launch {
+            protocol.networkErrorFlow.collect { err ->
+                Log.w(TAG, "Network error: $err")
+                statusHintFlow.value = "网络异常: $err"
+                deviceState = DeviceState.IDLE
+            }
+        }
+
+        viewModelScope.launch {
+            protocol.audioChannelStateFlow.collect { state ->
+                if (state == AudioState.CLOSED) {
+                    deviceState = DeviceState.IDLE
+                    statusHintFlow.value = "已断开连接，点击按钮重新对话"
                 }
             }
+        }
 
-            launch {
-                protocol.incomingJsonFlow.collect { json ->
-                    val type = json.optString("type")
-                    when (type) {
-                        "tts" -> {
-                            val state = json.optString("state")
-                            when (state) {
-                                "start" -> {
+        viewModelScope.launch {
+            protocol.incomingJsonFlow.collect { json ->
+                val type = json.optString("type")
+                when (type) {
+                    "tts" -> {
+                        when (json.optString("state")) {
+                            "start" -> schedule {
+                                aborted = false
+                                LocalMusicPlayer.setDucked(true)
+                                if (deviceState == DeviceState.IDLE || deviceState == DeviceState.LISTENING) {
+                                    deviceState = DeviceState.SPEAKING
+                                }
+                                statusHintFlow.value = "小智说话中..."
+                            }
+
+                            "stop" -> schedule {
+                                if (deviceState == DeviceState.SPEAKING) {
+                                    withContext(Dispatchers.IO) {
+                                        player?.waitForPlaybackCompletion()
+                                    }
+                                    LocalMusicPlayer.setDucked(false)
+                                    if (keepListening && protocol.isAudioChannelOpened()) {
+                                        protocol.sendStartListening(ListeningMode.AUTO_STOP)
+                                        deviceState = DeviceState.LISTENING
+                                        statusHintFlow.value = "我在听，直接说话吧"
+                                    } else {
+                                        deviceState = DeviceState.IDLE
+                                        statusHintFlow.value = "待机中"
+                                    }
+                                } else {
+                                    LocalMusicPlayer.setDucked(false)
+                                }
+                            }
+
+                            "sentence_start" -> {
+                                val text = json.optString("text")
+                                if (text.isNotEmpty()) {
+                                    Log.i(TAG, "<< $text")
                                     schedule {
-                                        aborted = false
-                                        if (deviceState == DeviceState.IDLE || deviceState == DeviceState.LISTENING) {
-                                            deviceState = DeviceState.SPEAKING
-                                        }
-                                    }
-                                }
-
-                                "stop" -> {
-                                    schedule {
-                                        if (deviceState == DeviceState.SPEAKING) {
-                                            Log.i(TAG, "waiting for TTS to stop")
-                                            player?.waitForPlaybackCompletion()
-                                            Log.i(TAG, "TTS stopped")
-                                            if (keepListening) {
-                                                protocol.sendStartListening(ListeningMode.AUTO_STOP)
-                                                deviceState = DeviceState.LISTENING
-                                            } else {
-                                                deviceState = DeviceState.IDLE
-                                            }
-                                        }
-                                    }
-                                }
-
-                                "sentence_start" -> {
-                                    val text = json.optString("text")
-                                    if (text.isNotEmpty()) {
-                                        Log.i(TAG, "<< $text")
-                                        schedule {
-                                            display.setChatMessage("assistant", text)
-                                        }
+                                        display.setChatMessage("assistant", text)
                                     }
                                 }
                             }
                         }
+                    }
 
-                        "stt" -> {
-                            val text = json.optString("text")
-                            if (text.isNotEmpty()) {
-                                Log.i(TAG, ">> $text")
-                                schedule {
-                                    display.setChatMessage("user", text)
-                                }
+                    "stt" -> {
+                        val text = json.optString("text")
+                        if (text.isNotEmpty()) {
+                            Log.i(TAG, ">> $text")
+                            schedule {
+                                display.setChatMessage("user", text)
                             }
                         }
+                    }
 
-                        "llm" -> {
-                            val emotion = json.optString("emotion")
-                            if (emotion.isNotEmpty()) {
-                                schedule {
-                                    display.setEmotion(emotion)
-                                }
+                    "llm" -> {
+                        val emotion = json.optString("emotion")
+                        if (emotion.isNotEmpty()) {
+                            schedule {
+                                display.setEmotion(emotion)
                             }
                         }
+                    }
 
-                        "iot" -> {
-                            val commands = json.optJSONArray("commands")
-                            Log.i(TAG, "IOT commands: $commands")
-//                            if (commands != null) {
-//                                val thingManager = iot.ThingManager.getInstance()
-//                                for (i in 0 until commands.length()) {
-//                                    val command = commands.getJSONObject(i)
-//                                    thingManager.invoke(command)
-//                                }
-//                            }
+                    "mcp" -> {
+                        schedule {
+                            val reply = withContext(Dispatchers.Main) {
+                                mcpManager.handleMcpMessage(json, protocol.currentSessionId())
+                            }
+                            if (reply != null) {
+                                Log.i(TAG, "MCP send: $reply")
+                                protocol.sendText(reply)
+                            }
                         }
+                    }
+
+                    "iot" -> {
+                        Log.i(TAG, "IOT commands: ${json.optJSONArray("commands")}")
                     }
                 }
             }
         }
+    }
+
+    fun sendTextMessage(text: String) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            if (!protocol.isAudioChannelOpened()) {
+                deviceState = DeviceState.CONNECTING
+                statusHintFlow.value = "正在重新连接..."
+                if (!protocol.openAudioChannel()) {
+                    deviceState = DeviceState.IDLE
+                    statusHintFlow.value = "连接失败，请检查网络或设置"
+                    return@launch
+                }
+                startAudioPlayback()
+            }
+            display.setChatMessage("user", trimmed)
+            statusHintFlow.value = "思考中..."
+            protocol.sendUserText(trimmed)
+        }
+    }
+
+    fun toggleKeepScreenOn() {
+        keepScreenOnFlow.value = !keepScreenOnFlow.value
+    }
+
+    fun toggleDeskMode() {
+        deskModeFlow.value = !deskModeFlow.value
+    }
+
+    fun toggleRobotFace() {
+        useRobotFaceFlow.value = !useRobotFaceFlow.value
+    }
+
+    private val previewEmotions = listOf(
+        "happy", "laughing", "loving", "angry", "crying", "thinking",
+        "cool", "sleepy", "embarrassed", "delicious", "shocked", "sparkle"
+    )
+    private var previewIndex = 0
+
+    fun previewNextEmotion() {
+        display.setEmotion(previewEmotions[previewIndex % previewEmotions.size])
+        previewIndex++
+    }
+
+    fun toggleDeskTheme() {
+        val next = when (deskThemeNameFlow.value) {
+            "CYBER_CYAN" -> "WARM_CUTE"
+            "WARM_CUTE" -> "NEON_SAKURA"
+            else -> "CYBER_CYAN"
+        }
+        deskThemeNameFlow.value = next
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .edit().putString("desk_theme", next).apply()
     }
 
     fun toggleChatState() {
         viewModelScope.launch {
             when (deviceState) {
-                DeviceState.ACTIVATING -> {
-                    reboot()
-                }
-
-                DeviceState.IDLE -> {
-                    if (protocol.openAudioChannel()) {
-                        keepListening = true
-                        protocol.sendStartListening(ListeningMode.AUTO_STOP)
+                DeviceState.IDLE, DeviceState.FATAL_ERROR -> {
+                    deviceState = DeviceState.CONNECTING
+                    statusHintFlow.value = "正在连接..."
+                    if (!protocol.isAudioChannelOpened()) {
+                        if (!protocol.openAudioChannel()) {
+                            deviceState = DeviceState.IDLE
+                            statusHintFlow.value = "连接失败，点击重试"
+                            return@launch
+                        }
+                    }
+                    keepListening = true
+                    startAudioPlayback()
+                    protocol.sendStartListening(ListeningMode.AUTO_STOP)
+                    startAudioRecording()
+                    if (recorder != null) {
                         deviceState = DeviceState.LISTENING
-                    } else {
-                        deviceState = DeviceState.IDLE
+                        statusHintFlow.value = "我在听，直接说话吧"
                     }
                 }
 
                 DeviceState.SPEAKING -> {
                     abortSpeaking(AbortReason.NONE)
+                    if (keepListening && protocol.isAudioChannelOpened()) {
+                        protocol.sendStartListening(ListeningMode.AUTO_STOP)
+                        deviceState = DeviceState.LISTENING
+                        statusHintFlow.value = "已打断，我在听..."
+                    }
                 }
 
                 DeviceState.LISTENING -> {
-                    protocol.closeAudioChannel()
+                    protocol.sendStopListening()
+                    deviceState = DeviceState.IDLE
+                    statusHintFlow.value = "已暂停聆听，点击继续对话"
                 }
 
                 else -> {
-                    Log.e(TAG, "Protocol not initialized or invalid state")
+                    Log.e(TAG, "Protocol not initialized or invalid state: $deviceState")
                 }
             }
         }
-    }
-
-    fun startListening() {
-        viewModelScope.launch {
-            if (deviceState == DeviceState.ACTIVATING) {
-                reboot()
-                return@launch
-            }
-
-            keepListening = false
-            if (deviceState == DeviceState.IDLE) {
-                if (!protocol.isAudioChannelOpened()) {
-                    deviceState = DeviceState.CONNECTING
-                    if (!protocol.openAudioChannel()) {
-                        deviceState = DeviceState.IDLE
-                        return@launch
-                    }
-                }
-                protocol.sendStartListening(ListeningMode.MANUAL)
-                deviceState = DeviceState.LISTENING
-            } else if (deviceState == DeviceState.SPEAKING) {
-                abortSpeaking(AbortReason.NONE)
-                protocol.sendStartListening(ListeningMode.MANUAL)
-                delay(120) // Wait for the speaker to empty the buffer
-                deviceState = DeviceState.LISTENING
-            }
-        }
-    }
-
-    private fun reboot() {
-        // Implement the reboot logic here
     }
 
     fun abortSpeaking(reason: AbortReason) {
         Log.i(TAG, "Abort speaking")
         aborted = true
+        LocalMusicPlayer.setDucked(false)
         viewModelScope.launch {
             protocol.sendAbortSpeaking(reason)
         }
     }
+
     private fun schedule(task: suspend () -> Unit) {
         viewModelScope.launch {
             task()
         }
     }
 
-
-    fun stopListening() {
-        viewModelScope.launch {
-            if (deviceState == DeviceState.LISTENING) {
-                protocol.sendStopListening()
-                deviceState = DeviceState.IDLE
-            }
-        }
-    }
-
     override fun onCleared() {
+        recordingJob?.cancel()
+        playbackJob?.cancel()
         protocol.dispose()
         encoder?.release()
         decoder?.release()
@@ -298,12 +416,16 @@ enum class DeviceState {
     FATAL_ERROR
 }
 
-
 class Display {
     val chatFlow = MutableStateFlow<List<Message>>(listOf())
-    val emotionFlow = MutableStateFlow<String>("neutral")
+    val emotionFlow = MutableStateFlow("neutral")
+    val lastUserFlow = MutableStateFlow("")
+    val lastAssistantFlow = MutableStateFlow("")
+
     fun setChatMessage(sender: String, message: String) {
         chatFlow.value = chatFlow.value + Message(sender, message)
+        if (sender == "user") lastUserFlow.value = message
+        else if (sender == "assistant") lastAssistantFlow.value = message
     }
 
     fun setEmotion(emotion: String) {

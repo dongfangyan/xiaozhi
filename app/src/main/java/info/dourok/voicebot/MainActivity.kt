@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
@@ -48,6 +49,8 @@ import dagger.hilt.android.components.ActivityComponent
 import info.dourok.voicebot.data.FormRepository
 import info.dourok.voicebot.ui.ActivationScreen
 import info.dourok.voicebot.ui.ChatScreen
+import info.dourok.voicebot.ui.IrRemoteScreen
+import info.dourok.voicebot.ui.MusicScreen
 import info.dourok.voicebot.ui.ServerFormScreen
 import info.dourok.voicebot.ui.theme.VoicebotclientandroidTheme
 import kotlinx.coroutines.delay
@@ -65,18 +68,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 //        (getSystemService(AUDIO_SERVICE) as AudioManager).mode = AudioManager.MODE_IN_COMMUNICATION
         Log.d("MainActivity", "onCreate")
-        if (ActivityCompat.checkSelfPermission(
-                this,
-                Manifest.permission.RECORD_AUDIO
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            ActivityCompat.requestPermissions(
-                this,
-                arrayOf(Manifest.permission.RECORD_AUDIO),
-                0
-            )
+        val audioReadPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
         } else {
-            Log.d("MainActivity", "Permission granted")
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        val missing = listOf(Manifest.permission.RECORD_AUDIO, audioReadPerm).filter {
+            ActivityCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) {
+            ActivityCompat.requestPermissions(this, missing.toTypedArray(), 0)
+        } else {
+            Log.d("MainActivity", "Permissions granted")
         }
         enableEdgeToEdge()
         setContent {
@@ -110,8 +113,22 @@ fun AppNavigation() {
 
     NavHost(navController = navController, startDestination = "form") {
         composable("form") { ServerFormScreen() }
-        composable("activation") { ActivationScreen() }
-        composable("chat") { ChatScreen() }
+        composable("activation") {
+            ActivationScreen(onBack = { navController.popBackStack("form", inclusive = false) })
+        }
+        composable("chat") {
+            ChatScreen(
+                onOpenSettings = { navController.popBackStack("form", inclusive = false) },
+                onOpenIrRemote = { navController.navigate("ir") },
+                onOpenMusic = { navController.navigate("music") }
+            )
+        }
+        composable("ir") {
+            IrRemoteScreen(onBack = { navController.popBackStack() })
+        }
+        composable("music") {
+            MusicScreen(onBack = { navController.popBackStack() })
+        }
     }
 }
 

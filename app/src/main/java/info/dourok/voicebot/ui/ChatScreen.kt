@@ -1,5 +1,19 @@
 package info.dourok.voicebot.ui
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +22,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -15,161 +31,734 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import info.dourok.voicebot.music.LocalMusicPlayer
+import info.dourok.voicebot.ui.components.DeskTheme
+import info.dourok.voicebot.ui.components.RobotFace
+import kotlinx.coroutines.delay
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val emotionEmojiMap = mapOf(
+    "neutral" to "😐",
+    "happy" to "😊",
+    "laughing" to "😂",
+    "funny" to "🤡",
+    "sad" to "😢",
+    "angry" to "😠",
+    "crying" to "😭",
+    "loving" to "🥰",
+    "embarrassed" to "😳",
+    "surprised" to "😮",
+    "shocked" to "😱",
+    "thinking" to "🤔",
+    "winking" to "😉",
+    "cool" to "😎",
+    "relaxed" to "😌",
+    "delicious" to "😋",
+    "kissy" to "😘",
+    "confident" to "😏",
+    "sleepy" to "😴",
+    "silly" to "🤪",
+    "confused" to "😕",
+    "sparkle" to "✨"
+)
+
+private val emotionLabelMap = mapOf(
+    "neutral" to "平静",
+    "happy" to "开心",
+    "laughing" to "大笑",
+    "funny" to "搞怪",
+    "sad" to "难过",
+    "angry" to "生气",
+    "crying" to "哭泣",
+    "loving" to "喜爱",
+    "embarrassed" to "害羞",
+    "surprised" to "惊讶",
+    "shocked" to "震惊",
+    "thinking" to "思考中",
+    "winking" to "眨眼",
+    "cool" to "酷炫",
+    "relaxed" to "放松",
+    "delicious" to "馋了",
+    "kissy" to "飞吻",
+    "confident" to "自信",
+    "sleepy" to "困倦",
+    "silly" to "调皮",
+    "confused" to "困惑",
+    "sparkle" to "星星眼"
+)
 
 @Composable
 fun ChatScreen(
-    viewModel: ChatViewMode = hiltViewModel()
+    viewModel: ChatViewMode = hiltViewModel(),
+    onOpenSettings: () -> Unit = {},
+    onOpenIrRemote: () -> Unit = {},
+    onOpenMusic: () -> Unit = {}
 ) {
     val messages by viewModel.display.chatFlow.collectAsState()
     val emotion by viewModel.display.emotionFlow.collectAsState()
-    val deviceState by viewModel.deviceStateFlow.collectAsState() // Added device state
-    // Emotion to emoji mapping
-    val emotionEmojiMap = mapOf(
-        "neutral" to "😐",
-        "happy" to "😊",
-        "laughing" to "😂",
-        "funny" to "🤡",
-        "sad" to "😢",
-        "angry" to "😠",
-        "crying" to "😭",
-        "loving" to "🥰",
-        "embarrassed" to "😳",
-        "surprised" to "😮",
-        "shocked" to "😱",
-        "thinking" to "🤔",
-        "winking" to "😉",
-        "cool" to "😎",
-        "relaxed" to "😌",
-        "delicious" to "😋",
-        "kissy" to "😘",
-        "confident" to "😏",
-        "sleepy" to "😴",
-        "silly" to "🤪",
-        "confused" to "😕"
+    val lastUserText by viewModel.display.lastUserFlow.collectAsState()
+    val lastAssistantText by viewModel.display.lastAssistantFlow.collectAsState()
+    val deviceState by viewModel.deviceStateFlow.collectAsState()
+    val statusHint by viewModel.statusHintFlow.collectAsState()
+    val keepScreenOn by viewModel.keepScreenOnFlow.collectAsState()
+    val deskMode by viewModel.deskModeFlow.collectAsState()
+    val useRobotFace by viewModel.useRobotFaceFlow.collectAsState()
+    val deskThemeName by viewModel.deskThemeNameFlow.collectAsState()
+    val playbackState by LocalMusicPlayer.stateFlow.collectAsState()
+
+    val deskTheme = remember(deskThemeName) {
+        DeskTheme.entries.firstOrNull { it.name == deskThemeName } ?: DeskTheme.CYBER_CYAN
+    }
+
+    var showTextInput by remember { mutableStateOf(false) }
+    var inputText by remember { mutableStateOf("") }
+
+    val context = LocalContext.current
+    val activity = context as? Activity
+    DisposableEffect(activity, keepScreenOn) {
+        if (keepScreenOn) {
+            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    var clockText by remember { mutableStateOf("") }
+    var dateText by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val dateFmt = SimpleDateFormat("M月d日 EEEE", Locale.CHINESE)
+        while (true) {
+            val now = Date()
+            clockText = timeFmt.format(now)
+            dateText = dateFmt.format(now)
+            delay(15000)
+        }
+    }
+
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = deskTheme.surface.copy(alpha = 0.72f),
+        labelColor = deskTheme.textSecondary,
+        iconColor = deskTheme.textSecondary,
+        selectedContainerColor = deskTheme.accent.copy(alpha = 0.22f),
+        selectedLabelColor = deskTheme.eyeColor,
+        selectedLeadingIconColor = deskTheme.eyeColor
     )
-    Column(
+
+    Box(
         modifier = Modifier
-            .fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(deskTheme.bgTop, deskTheme.bgBottom)))
     ) {
-        // Emotion display at top center with bigger emoji
-        Box(
+        Column(
             modifier = Modifier
-                .padding(vertical = 16.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            when (deviceState) {
-                DeviceState.CONNECTING, DeviceState.STARTING -> {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(64.dp), // 与emoji大小匹配
-                        strokeWidth = 4.dp,
-                        color = MaterialTheme.colorScheme.primary
+            // 顶部功能胶囊栏（支持横向滚动，横竖屏都不拥挤）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = deskMode,
+                        onClick = { viewModel.toggleDeskMode() },
+                        colors = chipColors,
+                        border = null,
+                        label = { Text(if (deskMode) "桌搭" else "列表") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.ChatBubbleOutline,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    if (deskMode) {
+                        FilterChip(
+                            selected = useRobotFace,
+                            onClick = { viewModel.toggleRobotFace() },
+                            colors = chipColors,
+                            border = null,
+                            label = { Text(if (useRobotFace) "大眼" else "Emoji") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (useRobotFace) Icons.Default.AutoAwesome else Icons.Default.Face,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                    if (deskMode && useRobotFace) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { viewModel.previewNextEmotion() },
+                            colors = chipColors,
+                            border = null,
+                            label = { Text("换表情") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Face,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                    FilterChip(
+                        selected = true,
+                        onClick = { viewModel.toggleDeskTheme() },
+                        colors = chipColors,
+                        border = null,
+                        label = { Text(deskTheme.label) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Palette,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    FilterChip(
+                        selected = playbackState.isPlaying,
+                        onClick = onOpenMusic,
+                        colors = chipColors,
+                        border = null,
+                        label = { Text("音乐") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.MusicNote,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = onOpenIrRemote,
+                        colors = chipColors,
+                        border = null,
+                        label = { Text("遥控") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.SettingsRemote,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://xiaozhi.me/console/agents"))
+                                context.startActivity(intent)
+                            }.onFailure {
+                                Toast.makeText(context, "请在浏览器打开 xiaozhi.me/console/agents 更换音色", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        colors = chipColors,
+                        border = null,
+                        label = { Text("音色") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.RecordVoiceOver,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    FilterChip(
+                        selected = keepScreenOn,
+                        onClick = { viewModel.toggleKeepScreenOn() },
+                        colors = chipColors,
+                        border = null,
+                        label = { Text(if (keepScreenOn) "常亮" else "息屏") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.WbSunny,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     )
                 }
-                else -> {
-                    Text(
-                        text = emotionEmojiMap[emotion.lowercase()] ?: "😐",
-                        style = TextStyle(
-                            fontSize = 64.sp,
-                            lineHeight = 64.sp
-                        )
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "设置",
+                        tint = deskTheme.textSecondary
                     )
                 }
             }
-        }
 
-        // Device State Text
-        Text(
-            text = deviceState.name.lowercase()
-                .replaceFirstChar { it.uppercase() },
-            style = MaterialTheme.typography.bodySmall,
-            color = when (deviceState) {
-                DeviceState.FATAL_ERROR -> MaterialTheme.colorScheme.error
-                else -> MaterialTheme.colorScheme.onSurface
-            },
-            modifier = Modifier.padding(bottom = 8.dp)
-        )
+            if (deskMode) {
+                DeskDockView(
+                    modifier = Modifier.weight(1f),
+                    deskTheme = deskTheme,
+                    useRobotFace = useRobotFace,
+                    clockText = clockText,
+                    dateText = dateText,
+                    emotion = emotion,
+                    deviceState = deviceState,
+                    statusHint = statusHint,
+                    lastUserText = lastUserText,
+                    lastAssistantText = lastAssistantText,
+                    nowPlayingTitle = playbackState.currentTrack?.title,
+                    isMusicPlaying = playbackState.isPlaying,
+                    onOpenMusic = onOpenMusic,
+                    onTapEmoji = { viewModel.toggleChatState() }
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = emotionEmojiMap[emotion.lowercase()] ?: "😐",
+                            style = TextStyle(fontSize = 40.sp, lineHeight = 44.sp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = statusHint,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = deskTheme.textSecondary
+                        )
+                    }
+                    LazyColumn(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        reverseLayout = true,
+                        contentPadding = PaddingValues(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(messages.reversed()) { message ->
+                            ChatMessageItem(message, deskTheme)
+                        }
+                    }
+                }
+            }
 
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f),
-            reverseLayout = true,
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            items(messages.reversed()) { message ->
-                ChatMessageItem(message)
+            if (showTextInput) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = inputText,
+                        onValueChange = { inputText = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = {
+                            Text("输入指令，例如：打开B站 / 打开投屏", color = deskTheme.textSecondary.copy(alpha = 0.7f))
+                        },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = deskTheme.textPrimary,
+                            unfocusedTextColor = deskTheme.textPrimary,
+                            focusedBorderColor = deskTheme.accent,
+                            unfocusedBorderColor = deskTheme.textSecondary.copy(alpha = 0.4f),
+                            cursorColor = deskTheme.accent
+                        )
+                    )
+                    IconButton(
+                        onClick = {
+                            if (inputText.isNotBlank()) {
+                                viewModel.sendTextMessage(inputText)
+                                inputText = ""
+                            }
+                        }
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "发送",
+                            tint = deskTheme.eyeColor
+                        )
+                    }
+                }
+            }
+
+            // 底部控制栏
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                IconButton(
+                    onClick = { showTextInput = !showTextInput },
+                    modifier = Modifier
+                        .size(52.dp)
+                        .background(deskTheme.surface, CircleShape)
+                ) {
+                    Icon(
+                        Icons.Default.Keyboard,
+                        contentDescription = "文字输入",
+                        tint = deskTheme.textPrimary
+                    )
+                }
+                Spacer(modifier = Modifier.width(20.dp))
+                val btnLabel = when (deviceState) {
+                    DeviceState.LISTENING -> "暂停聆听"
+                    DeviceState.SPEAKING -> "打断说话"
+                    DeviceState.CONNECTING, DeviceState.STARTING -> "连接中..."
+                    else -> "开始对话"
+                }
+                val btnIcon = when (deviceState) {
+                    DeviceState.LISTENING -> Icons.Default.Mic
+                    DeviceState.SPEAKING -> Icons.Default.Stop
+                    else -> Icons.Default.MicOff
+                }
+                val btnBg = when (deviceState) {
+                    DeviceState.SPEAKING -> Color(0xFFD9534F)
+                    DeviceState.LISTENING -> deskTheme.accent
+                    else -> deskTheme.surface
+                }
+                val btnFg = when (deviceState) {
+                    DeviceState.LISTENING -> Color(0xFF0A1420)
+                    else -> deskTheme.textPrimary
+                }
+                Button(
+                    onClick = { viewModel.toggleChatState() },
+                    colors = ButtonDefaults.buttonColors(containerColor = btnBg, contentColor = btnFg),
+                    shape = RoundedCornerShape(32.dp),
+                    contentPadding = PaddingValues(horizontal = 36.dp, vertical = 14.dp)
+                ) {
+                    Icon(btnIcon, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = btnLabel, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                }
             }
         }
     }
 }
 
+@Composable
+private fun DeskDockView(
+    modifier: Modifier = Modifier,
+    deskTheme: DeskTheme,
+    useRobotFace: Boolean,
+    clockText: String,
+    dateText: String,
+    emotion: String,
+    deviceState: DeviceState,
+    statusHint: String,
+    lastUserText: String,
+    lastAssistantText: String,
+    nowPlayingTitle: String? = null,
+    isMusicPlaying: Boolean = false,
+    onOpenMusic: () -> Unit = {},
+    onTapEmoji: () -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "emoji_pulse")
+    val pulseTarget = when (deviceState) {
+        DeviceState.SPEAKING -> 1.10f
+        DeviceState.LISTENING -> 1.05f
+        else -> 1.02f
+    }
+    val pulseDuration = when (deviceState) {
+        DeviceState.SPEAKING -> 480
+        DeviceState.LISTENING -> 900
+        else -> 2200
+    }
+    val emojiScale by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = pulseTarget,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = pulseDuration, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "emoji_scale"
+    )
+
+    var petEmotion by remember { mutableStateOf<String?>(null) }
+    var petHint by remember { mutableStateOf<String?>(null) }
+    var petPulseKey by remember { mutableStateOf(0) }
+
+    LaunchedEffect(petPulseKey) {
+        if (petPulseKey > 0) {
+            delay(2400)
+            petEmotion = null
+            petHint = null
+        }
+    }
+
+    val petReactions = remember {
+        listOf(
+            "happy" to "摸摸头好开心！",
+            "loving" to "贴贴~ 最喜欢你啦",
+            "winking" to "给你抛个媚眼！",
+            "embarrassed" to "嘿嘿，别戳脸呀~",
+            "delicious" to "有好吃的吗？",
+            "sparkle" to "哇，眼睛亮晶晶✨",
+            "laughing" to "哈哈好痒呀！"
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
+    ) {
+        // 顶部时钟
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = clockText,
+                fontSize = 48.sp,
+                fontWeight = FontWeight.Light,
+                color = deskTheme.textPrimary
+            )
+            Text(
+                text = dateText,
+                modifier = Modifier.padding(bottom = 10.dp),
+                style = MaterialTheme.typography.titleMedium,
+                color = deskTheme.textSecondary
+            )
+        }
+
+        // 中央动态表情区域（轻点脸蛋戳一戳卖萌；对话请点底部大按钮）
+        Box(
+            modifier = Modifier
+                .widthIn(max = 560.dp)
+                .fillMaxWidth()
+                .clickable {
+                    if (useRobotFace) {
+                        val (emo, tip) = petReactions.random()
+                        petEmotion = emo
+                        petHint = tip
+                        petPulseKey++
+                    } else {
+                        onTapEmoji()
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            if (useRobotFace) {
+                RobotFace(
+                    emotion = emotion,
+                    deviceState = deviceState,
+                    theme = deskTheme,
+                    petEmotion = petEmotion,
+                    petPulseKey = petPulseKey
+                )
+            } else {
+                when (deviceState) {
+                    DeviceState.CONNECTING, DeviceState.STARTING -> {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(120.dp),
+                            strokeWidth = 8.dp,
+                            color = deskTheme.accent
+                        )
+                    }
+                    else -> {
+                        Text(
+                            text = emotionEmojiMap[emotion.lowercase()] ?: "😐",
+                            modifier = Modifier.scale(emojiScale),
+                            style = TextStyle(fontSize = 148.sp, lineHeight = 160.sp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 状态 + 情绪胶囊
+        val displayEmotion = petEmotion ?: emotion
+        val emotionLabel = emotionLabelMap[displayEmotion.lowercase()] ?: displayEmotion
+        val displayStatus = petHint ?: statusHint
+        Surface(
+            shape = RoundedCornerShape(50),
+            color = deskTheme.surface.copy(alpha = 0.85f)
+        ) {
+            Text(
+                text = "$displayStatus · $emotionLabel",
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp),
+                style = MaterialTheme.typography.titleSmall,
+                color = deskTheme.textPrimary
+            )
+        }
+
+        // 实时字幕区
+        Column(
+            modifier = Modifier
+                .widthIn(max = 780.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (!nowPlayingTitle.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = deskTheme.accent.copy(alpha = if (isMusicPlaying) 0.24f else 0.14f),
+                    modifier = Modifier.clickable(onClick = onOpenMusic)
+                ) {
+                    Text(
+                        text = "♪ ${if (isMusicPlaying) "正在播放" else "已暂停"}：$nowPlayingTitle",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = deskTheme.eyeColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (lastUserText.isNotBlank()) {
+                Text(
+                    text = "你：$lastUserText",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = deskTheme.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
+            if (lastAssistantText.isNotBlank()) {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = deskTheme.surface.copy(alpha = 0.78f)
+                    )
+                ) {
+                    Text(
+                        text = lastAssistantText,
+                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
+                        fontSize = 22.sp,
+                        lineHeight = 30.sp,
+                        color = deskTheme.textPrimary,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else if (lastUserText.isBlank()) {
+                Text(
+                    text = "试试说：“打开B站”、“打开投屏”、“现在几点电量多少”",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = deskTheme.textSecondary.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
 
 @Composable
-fun ChatMessageItem(message: Message) {
-    val isCurrentUser = message.sender == "user"
-
+fun ChatMessageItem(message: Message, deskTheme: DeskTheme = DeskTheme.CYBER_CYAN) {
+    val isUser = message.sender == "user"
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp),
-        horizontalArrangement = if (isCurrentUser) Arrangement.End else Arrangement.Start
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
     ) {
         Card(
-            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .wrapContentWidth(),
+            shape = RoundedCornerShape(14.dp),
             colors = CardDefaults.cardColors(
-                containerColor = if (isCurrentUser)
-                    MaterialTheme.colorScheme.primary
+                containerColor = if (isUser)
+                    deskTheme.accent.copy(alpha = 0.24f)
                 else
-                    MaterialTheme.colorScheme.surfaceVariant
-            ),
-            modifier = Modifier.widthIn(max = 300.dp)
+                    deskTheme.surface.copy(alpha = 0.92f)
+            )
         ) {
-            Column(
-                modifier = Modifier.padding(12.dp)
-            ) {
-                Text(
-                    text = message.sender,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (isCurrentUser)
-                        MaterialTheme.colorScheme.onPrimary
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(modifier = Modifier.padding(12.dp)) {
                 Text(
                     text = message.message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isCurrentUser)
-                        MaterialTheme.colorScheme.onPrimary
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp)
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = deskTheme.textPrimary
                 )
                 Text(
                     text = message.nowInString,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (isCurrentUser)
-                        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f)
-                    else
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier
-                        .padding(top = 4.dp)
-                        .align(Alignment.End)
+                    color = deskTheme.textSecondary.copy(alpha = 0.7f),
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
         }

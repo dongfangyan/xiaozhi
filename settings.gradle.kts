@@ -18,9 +18,12 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        maven {
+            url = uri("https://raw.githubusercontent.com/leleliu008/ndk-pkg-prefab-aar-maven-repo/master")
+        }
         google()
         mavenCentral()
-        maven{
+        maven {
             url = uri("https://jitpack.io")
         }
     }

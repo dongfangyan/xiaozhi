@@ -91,6 +91,18 @@ abstract class Protocol {
         sendText(json.toString())
     }
 
+    fun currentSessionId(): String = sessionId
+
+    suspend fun sendUserText(text: String) {
+        val json = JSONObject().apply {
+            if (sessionId.isNotEmpty()) put("session_id", sessionId)
+            put("type", "listen")
+            put("state", "detect")
+            put("text", text)
+        }
+        sendText(json.toString())
+    }
+
     abstract fun dispose()
 }
 

@@ -24,8 +24,8 @@ Java_info_dourok_voicebot_OpusEncoder_nativeInitEncoder(JNIEnv *env, jobject thi
         return 0;
     }
 
-    opus_encoder_ctl(encoder, OPUS_SET_BITRATE(64000));  // 64 kbps
-    opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(10));  // 0-10, 10是最高质量
+    opus_encoder_ctl(encoder, OPUS_SET_BITRATE(24000));  // 24 kbps 足够 16kHz 语音且省带宽
+    opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(5));   // 适中复杂度，降低 P601 老 CPU 负载
 
     LOGI("Opus encoder initialized: sample_rate=%d, channels=%d", sample_rate, channels);
     return (jlong) (intptr_t) encoder;

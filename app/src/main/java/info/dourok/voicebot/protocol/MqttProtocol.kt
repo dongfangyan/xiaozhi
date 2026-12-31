@@ -134,6 +134,9 @@ class MqttProtocol(
         val helloMessage = JSONObject().apply {
             put("type", "hello")
             put("version", 3)
+            put("features", JSONObject().apply {
+                put("mcp", true)
+            })
             put("transport", "udp")
             put("audio_params", JSONObject().apply {
                 put("format", "opus")

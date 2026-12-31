@@ -84,10 +84,13 @@ class WebsocketProtocol(private val deviceInfo: DeviceInfo,
                     audioChannelStateFlow.emit(AudioState.OPENED)
                 }
 
-                // 发送 Hello 消息
+                // 发送 Hello 消息（声明支持 MCP 本地工具调用）
                 val helloMessage = JSONObject().apply {
                     put("type", "hello")
                     put("version", 1)
+                    put("features", JSONObject().apply {
+                        put("mcp", true)
+                    })
                     put("transport", "websocket")
                     put("audio_params", JSONObject().apply {
                         put("format", "opus")

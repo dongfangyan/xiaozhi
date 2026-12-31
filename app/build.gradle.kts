@@ -10,15 +10,25 @@ plugins {
 android {
     namespace = "info.dourok.voicebot"
     compileSdk = 35
+    ndkVersion = "26.3.11579264"
 
     defaultConfig {
         applicationId = "info.dourok.voicebot"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 7
+        versionName = "1.0-P601-v6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        ndk {
+            val targetAbi = project.findProperty("abi")?.toString()?.trim()
+            if (!targetAbi.isNullOrEmpty()) {
+                abiFilters += targetAbi
+            } else {
+                abiFilters += listOf("armeabi-v7a")
+            }
+        }
 
         externalNativeBuild {
             cmake {
