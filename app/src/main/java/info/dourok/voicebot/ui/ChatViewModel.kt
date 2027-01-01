@@ -517,6 +517,8 @@ class ChatViewMode @Inject constructor(
             "MUSI_MIST" -> "CYBER_CYAN"
             "CYBER_CYAN" -> "WARM_CUTE"
             "WARM_CUTE" -> "NEON_SAKURA"
+            "NEON_SAKURA" -> "SAKURA_FRESH"
+            "SAKURA_FRESH" -> "BLACK_GOLD"
             else -> "PAOFU_COZY"
         }
         deskThemeNameFlow.value = next

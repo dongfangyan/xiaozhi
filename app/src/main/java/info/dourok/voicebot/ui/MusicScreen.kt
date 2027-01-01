@@ -1,6 +1,7 @@
 package info.dourok.voicebot.ui
 
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,12 +12,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -28,6 +37,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
@@ -36,6 +46,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -54,7 +65,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,7 +91,13 @@ fun MusicScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val theme = DeskTheme.CYBER_CYAN
+    val theme = remember {
+        val name = context.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+            .getString("desk_theme", "PAOFU_COZY")
+        DeskTheme.entries.firstOrNull { it.name == name } ?: DeskTheme.PAOFU_COZY
+    }
+    // accent 上的字色：粉/红底用白字，青/金/黄底用深字
+    val onAccent = if (theme == DeskTheme.SAKURA_FRESH || theme == DeskTheme.PAOFU_COZY || theme == DeskTheme.NEON_SAKURA) Color.White else Color(0xFF1A1A20)
     val state by LocalMusicPlayer.stateFlow.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }
@@ -167,7 +190,7 @@ fun MusicScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = theme.textPrimary)
                     }
                     Text(
-                        text = "音乐库 · 夸克云盘",
+                        text = "音乐",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = theme.textPrimary
@@ -187,110 +210,173 @@ fun MusicScreen(
                 }
             }
 
-            // 正在播放控制卡片
-            Card(
+            // 正在播放：毛玻璃大卡 + 唱片占位（无封面/进度数据，不假造）
+            val discTransition = rememberInfiniteTransition(label = "disc")
+            val discAngle by discTransition.animateFloat(
+                initialValue = 0f,
+                targetValue = 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 12000, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                ),
+                label = "disc_angle"
+            )
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = theme.surface)
+                    .padding(vertical = 10.dp),
+                shape = RoundedCornerShape(36.dp),
+                color = theme.surface.copy(alpha = 0.72f)
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.MusicNote, contentDescription = null, tint = theme.eyeColor)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = state.currentTrack?.title ?: "未选择歌曲",
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = theme.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    // 黑胶探出封套：黑盘+纹路+主题色标签，右上探出卡片
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(176.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Canvas(
+                            modifier = Modifier
+                                .offset(x = 42.dp, y = (-26).dp)
+                                .size(196.dp)
+                                .shadow(18.dp, CircleShape)
+                                .rotate(if (state.isPlaying) discAngle else 0f)
+                        ) {
+                            val r = size.minDimension / 2f
+                            val c = center
+                            drawCircle(Color(0xFF26222A), r, c)
+                            // 同心纹路
+                            var gr = r * 0.92f
+                            while (gr > r * 0.48f) {
+                                drawCircle(
+                                    color = if (theme == DeskTheme.BLACK_GOLD) Color(0xFFD8C9B2).copy(alpha = 0.22f) else Color.White.copy(alpha = 0.14f),
+                                    radius = gr, center = c, style = Stroke(width = 1.5f)
+                                )
+                                gr -= r * 0.09f
+                            }
+                            // 外圈描边：黑金金边，其余淡白边
+                            drawCircle(
+                                color = if (theme == DeskTheme.BLACK_GOLD) Color(0xFFD8C9B2).copy(alpha = 0.65f) else Color.White.copy(alpha = 0.35f),
+                                radius = r - 1f, center = c, style = Stroke(width = 2f)
                             )
-                            Text(
-                                text = state.statusText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = theme.textSecondary
+                            // 中心标签：少女清新粉标、黑金金标（均为 theme.accent）
+                            drawCircle(theme.accent, r * 0.44f, c)
+                            drawCircle(Color.White.copy(alpha = 0.35f), r * 0.44f, c, style = Stroke(width = 1.5f))
+                            // 中心孔
+                            drawCircle(if (theme == DeskTheme.BLACK_GOLD) Color(0xFF141418) else Color.White, r * 0.11f, c)
+                            // 左上高光弧
+                            drawArc(
+                                color = Color.White.copy(alpha = 0.55f),
+                                startAngle = 150f, sweepAngle = 80f, useCenter = false,
+                                topLeft = Offset(c.x - r * 0.88f, c.y - r * 0.88f),
+                                size = Size(r * 1.76f, r * 1.76f),
+                                style = Stroke(width = r * 0.045f)
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = state.currentTrack?.title ?: "未选择歌曲",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = theme.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = state.currentTrack?.let { "${it.sourceLabel} · ${state.statusText}" } ?: state.statusText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally)
                     ) {
-                        OutlinedButton(onClick = { LocalMusicPlayer.previous(context) }) {
-                            Icon(Icons.Default.SkipPrevious, contentDescription = "上一首", tint = theme.textPrimary)
+                        IconButton(onClick = { LocalMusicPlayer.previous(context) }, modifier = Modifier.size(52.dp)) {
+                            Icon(Icons.Default.SkipPrevious, contentDescription = "上一首", tint = theme.textPrimary, modifier = Modifier.size(32.dp))
                         }
-                        Button(
-                            onClick = {
-                                if (state.isPlaying) {
-                                    LocalMusicPlayer.pause()
-                                } else if (state.currentTrack != null) {
-                                    val r = LocalMusicPlayer.resume()
-                                    if (r.contains("没有") || r.contains("失败")) {
-                                        LocalMusicPlayer.playTrack(context, state.currentTrack!!)
+                        Surface(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clickable {
+                                    if (state.isPlaying) {
+                                        LocalMusicPlayer.pause()
+                                    } else if (state.currentTrack != null) {
+                                        val r = LocalMusicPlayer.resume()
+                                        if (r.contains("没有") || r.contains("失败")) {
+                                            LocalMusicPlayer.playTrack(context, state.currentTrack!!)
+                                        }
+                                    } else {
+                                        LocalMusicPlayer.playByQuery(context, "随机")
                                     }
-                                } else {
-                                    LocalMusicPlayer.playByQuery(context, "随机")
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.accent, contentColor = Color(0xFF0A1420))
+                                },
+                            shape = CircleShape,
+                            color = theme.accent
                         ) {
-                            Icon(
-                                if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                contentDescription = if (state.isPlaying) "暂停" else "播放"
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (state.isPlaying) "暂停" else "播放")
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (state.isPlaying) "暂停" else "播放",
+                                    tint = onAccent,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
                         }
-                        OutlinedButton(onClick = { LocalMusicPlayer.next(context) }) {
-                            Icon(Icons.Default.SkipNext, contentDescription = "下一首", tint = theme.textPrimary)
+                        IconButton(onClick = { LocalMusicPlayer.next(context) }, modifier = Modifier.size(52.dp)) {
+                            Icon(Icons.Default.SkipNext, contentDescription = "下一首", tint = theme.textPrimary, modifier = Modifier.size(32.dp))
                         }
-                        OutlinedButton(onClick = { LocalMusicPlayer.stop() }) {
-                            Icon(Icons.Default.Stop, contentDescription = "停止", tint = theme.textPrimary)
+                        IconButton(onClick = { LocalMusicPlayer.stop() }, modifier = Modifier.size(44.dp)) {
+                            Icon(Icons.Default.Stop, contentDescription = "停止", tint = theme.textSecondary, modifier = Modifier.size(24.dp))
                         }
                     }
                 }
             }
 
-            // 展开按钮行
+            // 无框文字入口
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(
-                    onClick = { showQuarkCard = !showQuarkCard },
-                    modifier = Modifier.weight(1f)
+                Row(
+                    modifier = Modifier.clickable { showQuarkCard = !showQuarkCard },
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(16.dp), tint = theme.eyeColor)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (showQuarkCard) "收起夸克云盘" else "夸克云盘直连", color = theme.eyeColor)
+                    Icon(Icons.Default.Cloud, contentDescription = null, modifier = Modifier.size(18.dp), tint = theme.accent)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (showQuarkCard) "收起夸克云盘" else "夸克云盘", color = theme.textPrimary, fontWeight = FontWeight.Medium)
                 }
-                OutlinedButton(
-                    onClick = { showUrlCard = !showUrlCard },
-                    modifier = Modifier.weight(1f)
+                Row(
+                    modifier = Modifier.clickable { showUrlCard = !showUrlCard },
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(16.dp), tint = theme.textPrimary)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(if (showUrlCard) "收起在线直链" else "添加在线/AList直链", color = theme.textPrimary)
+                    Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp), tint = theme.textSecondary)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (showUrlCard) "收起直链" else "添加直链", color = theme.textSecondary)
                 }
             }
 
             LazyColumn(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 // 夸克云盘直连卡片
                 if (showQuarkCard) {
                     item {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = theme.surface.copy(alpha = 0.92f))
+                            shape = RoundedCornerShape(28.dp),
+                            colors = CardDefaults.cardColors(containerColor = theme.surface.copy(alpha = 0.82f))
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -395,8 +481,8 @@ fun MusicScreen(
                     item {
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = theme.surface.copy(alpha = 0.92f))
+                            shape = RoundedCornerShape(28.dp),
+                            colors = CardDefaults.cardColors(containerColor = theme.surface.copy(alpha = 0.82f))
                         ) {
                             Column(
                                 modifier = Modifier.padding(12.dp),
@@ -451,6 +537,8 @@ fun MusicScreen(
                         onValueChange = { searchQuery = it },
                         modifier = Modifier.fillMaxWidth(),
                         placeholder = { Text("搜索歌名 / 来源（共 ${state.tracks.size} 首）", color = theme.textSecondary.copy(alpha = 0.7f)) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = theme.textSecondary) },
+                        shape = RoundedCornerShape(50),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = theme.textPrimary,
@@ -473,49 +561,56 @@ fun MusicScreen(
                 } else {
                     items(filteredTracks, key = { it.id }) { track ->
                         val isCurrent = state.currentTrack?.id == track.id
-                        Card(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { LocalMusicPlayer.playTrack(context, track) },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = if (isCurrent) theme.accent.copy(alpha = 0.2f) else theme.surface.copy(alpha = 0.72f)
-                            )
-                        ) {
+                        Column {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    .clickable { LocalMusicPlayer.playTrack(context, track) }
+                                    .padding(horizontal = 10.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.MusicNote,
-                                    contentDescription = null,
-                                    tint = if (isCurrent) theme.eyeColor else theme.textSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                if (isCurrent) {
+                                    Text("♪", color = theme.accent, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.MusicNote,
+                                        contentDescription = null,
+                                        tint = theme.textSecondary.copy(alpha = 0.65f),
+                                        modifier = Modifier.width(24.dp).size(20.dp)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = track.title,
-                                        color = if (isCurrent) theme.eyeColor else theme.textPrimary,
+                                        color = if (isCurrent) theme.accent else theme.textPrimary,
                                         fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    Text(
-                                        text = "${track.sourceLabel} · ${track.artist}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = theme.textSecondary,
-                                        maxLines = 1
-                                    )
+                                    if (track.artist.isNotBlank()) {
+                                        Text(
+                                            text = track.artist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = theme.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
+                                Text(
+                                    text = track.sourceLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = theme.textSecondary,
+                                    maxLines = 1
+                                )
                                 if (track.isRemote && !track.isQuarkFid) {
                                     IconButton(onClick = { LocalMusicPlayer.removeCustomUrlTrack(context, track.id) }) {
                                         Icon(Icons.Default.Delete, contentDescription = "删除", tint = theme.textSecondary)
                                     }
                                 }
                             }
+                            HorizontalDivider(color = theme.textSecondary.copy(alpha = 0.16f), modifier = Modifier.padding(start = 44.dp))
                         }
                     }
                 }
