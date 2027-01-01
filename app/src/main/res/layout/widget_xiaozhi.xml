@@ -22,7 +22,7 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:text="小智AI"
-            android:textColor="#FFA8A29B"
+            android:textColor="#FF96828C"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -38,7 +38,7 @@
             android:paddingRight="10dp"
             android:paddingBottom="3dp"
             android:text="☁ 雾霾"
-            android:textColor="#FFD8C9B2"
+            android:textColor="#FF8C7884"
             android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
@@ -56,7 +56,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="--°"
-            android:textColor="#FFF5F1EA"
+            android:textColor="#FF4A3E48"
             android:textSize="52sp"
             android:textStyle="bold" />
 
@@ -74,7 +74,7 @@
                 android:layout_height="wrap_content"
                 android:format12Hour="HH:mm"
                 android:format24Hour="HH:mm"
-                android:textColor="#FFF5F1EA"
+                android:textColor="#FF4A3E48"
                 android:textSize="26sp"
                 android:textStyle="bold" />
 
@@ -84,12 +84,12 @@
                 android:layout_height="wrap_content"
                 android:format12Hour="M月d日 E"
                 android:format24Hour="M月d日 E"
-                android:textColor="#FFA8A29B"
+                android:textColor="#FF96828C"
                 android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
 
-    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#26FFFFFF" />
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#66E6BECD" />
     <!-- 底部 2×2 无框文字+分隔线 -->
     <LinearLayout
         android:layout_width="match_parent"
@@ -104,7 +104,7 @@
             android:background="@android:color/transparent"
             android:gravity="center"
             android:text="唤醒"
-            android:textColor="#FFF5F1EA"
+            android:textColor="#FF4A3E48"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -116,11 +116,11 @@
             android:background="@android:color/transparent"
             android:gravity="center"
             android:text="放歌"
-            android:textColor="#FFF5F1EA"
+            android:textColor="#FF4A3E48"
             android:textSize="13sp" />
     </LinearLayout>
 
-    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#1AFFFFFF" />
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#4DE6C8D4" />
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -134,7 +134,7 @@
             android:background="@android:color/transparent"
             android:gravity="center"
             android:text="识字"
-            android:textColor="#FFF5F1EA"
+            android:textColor="#FF4A3E48"
             android:textSize="13sp" />
 
         <TextView
@@ -145,7 +145,7 @@
             android:background="@android:color/transparent"
             android:gravity="center"
             android:text="遥控"
-            android:textColor="#FFF5F1EA"
+            android:textColor="#FF4A3E48"
             android:textSize="13sp" />
     </LinearLayout>
 
