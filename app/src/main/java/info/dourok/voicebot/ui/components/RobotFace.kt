@@ -110,6 +110,30 @@ enum class DeskTheme(
         cheekColor = Color(0xFFF6A6B5),
         textPrimary = Color(0xFFF5F2EC),
         textSecondary = Color(0xFFB4C7DA)
+    ),
+    SAKURA_FRESH(
+        label = "少女清新",
+        bgTop = Color(0xFFFFFAF7),
+        bgBottom = Color(0xFFFFF0F4),
+        surface = Color(0xB3FFFFFF),
+        eyeColor = Color(0xFF4A3E48),
+        eyeGlow = Color(0xFF7FD8BE),
+        accent = Color(0xFFFF8FA3),
+        cheekColor = Color(0xFFFFA6B3),
+        textPrimary = Color(0xFF4A3E48),
+        textSecondary = Color(0xFF96828C)
+    ),
+    BLACK_GOLD(
+        label = "黑金",
+        bgTop = Color(0xFF1A1A20),
+        bgBottom = Color(0xFF141418),
+        surface = Color(0xFF221E26),
+        eyeColor = Color(0xFFF5F1EA),
+        eyeGlow = Color(0xFFD8C9B2),
+        accent = Color(0xFFD8C9B2),
+        cheekColor = Color(0xFFFFA6B3),
+        textPrimary = Color(0xFFF5F1EA),
+        textSecondary = Color(0xFFA8A29B)
     )
 }
 
