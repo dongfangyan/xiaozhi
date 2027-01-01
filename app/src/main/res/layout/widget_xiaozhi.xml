@@ -89,7 +89,8 @@
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 底部 2×2 正方形快捷功能宫格 -->
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#26FFFFFF" />
+    <!-- 底部 2×2 无框文字+分隔线 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -100,10 +101,10 @@
             android:layout_width="0dp"
             android:layout_height="46dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_btn_accent"
+            android:background="@android:color/transparent"
             android:gravity="center"
             android:text="唤醒"
-            android:textColor="#FF1A1A20"
+            android:textColor="#FFF5F1EA"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -112,17 +113,17 @@
             android:layout_width="0dp"
             android:layout_height="46dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_btn_surface"
+            android:background="@android:color/transparent"
             android:gravity="center"
             android:text="放歌"
             android:textColor="#FFF5F1EA"
             android:textSize="13sp" />
     </LinearLayout>
 
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#1AFFFFFF" />
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
         android:orientation="horizontal">
 
         <TextView
@@ -130,7 +131,7 @@
             android:layout_width="0dp"
             android:layout_height="46dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_btn_surface"
+            android:background="@android:color/transparent"
             android:gravity="center"
             android:text="识字"
             android:textColor="#FFF5F1EA"
@@ -141,7 +142,7 @@
             android:layout_width="0dp"
             android:layout_height="46dp"
             android:layout_weight="1"
-            android:background="@drawable/widget_btn_surface"
+            android:background="@android:color/transparent"
             android:gravity="center"
             android:text="遥控"
             android:textColor="#FFF5F1EA"
