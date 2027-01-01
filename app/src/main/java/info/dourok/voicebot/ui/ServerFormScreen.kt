@@ -1,6 +1,9 @@
 package info.dourok.voicebot.ui
 
 import android.util.Log
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,30 +13,34 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.navigation.NavController
-import info.dourok.voicebot.ui.FormViewModel
-
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import info.dourok.voicebot.R
 import info.dourok.voicebot.UiState
 import info.dourok.voicebot.data.model.SelfHostConfig
 import info.dourok.voicebot.data.model.ServerType
 import info.dourok.voicebot.data.model.TransportType
 import info.dourok.voicebot.data.model.XiaoZhiConfig
-import kotlinx.coroutines.flow.collect
+import info.dourok.voicebot.ui.components.ExternalThemeManager
 
 // :feature:form/ui/ServerFormScreen.kt
 @Composable
@@ -76,6 +83,74 @@ fun ServerFormScreen(
             is UiState.Success -> Text(state.message, color = MaterialTheme.colorScheme.primary)
             is UiState.Error -> Text(state.message, color = MaterialTheme.colorScheme.error)
             is UiState.Idle -> {}
+        }
+
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        ThemeDirectorySection()
+    }
+}
+
+@Composable
+private fun ThemeDirectorySection() {
+    val context = LocalContext.current
+    var customDir by remember { mutableStateOf(ExternalThemeManager.getCustomThemeDir(context)) }
+    var packs by remember { mutableStateOf(ExternalThemeManager.scanPacks(context)) }
+
+    val dirPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            val resolved = ExternalThemeManager.resolveTreeUriToPath(uri)
+            if (resolved != null) {
+                ExternalThemeManager.setCustomThemeDir(context, resolved)
+                customDir = resolved
+                packs = ExternalThemeManager.scanPacks(context)
+                Toast.makeText(context, "已设置主题目录：$resolved（共识别 ${packs.size} 套）", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "无法解析该目录路径，请直接选 SD 卡或内置存储下的文件夹", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("外置表情主题包目录", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "当前目录：${customDir ?: "自动扫描所有内置/外置 SD 卡下的 XiaozhiThemes/"}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = if (packs.isEmpty()) "未发现外置主题包"
+                else "已识别 ${packs.size} 套：" + packs.joinToString("、") {
+                    "${it.label}(${it.emotions.size}+${it.scenes.size})"
+                },
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { dirPicker.launch(null) }) {
+                    Text("手动选择目录")
+                }
+                OutlinedButton(onClick = {
+                    packs = ExternalThemeManager.scanPacks(context)
+                    Toast.makeText(context, "已刷新，识别到 ${packs.size} 套主题包", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("刷新")
+                }
+                if (customDir != null) {
+                    OutlinedButton(onClick = {
+                        ExternalThemeManager.setCustomThemeDir(context, null)
+                        customDir = null
+                        packs = ExternalThemeManager.scanPacks(context)
+                        Toast.makeText(context, "已恢复自动扫描", Toast.LENGTH_SHORT).show()
+                    }) {
+                        Text("恢复自动")
+                    }
+                }
+            }
         }
     }
 }

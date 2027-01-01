@@ -86,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import info.dourok.voicebot.music.LocalMusicPlayer
 import info.dourok.voicebot.ui.components.DeskTheme
+import info.dourok.voicebot.ui.components.ExternalThemePack
 import info.dourok.voicebot.ui.components.PaofuBackdrop
 import info.dourok.voicebot.ui.components.PaofuFace
 import info.dourok.voicebot.ui.components.RobotFace
@@ -175,11 +176,20 @@ fun ChatScreen(
     val keepScreenOn by viewModel.keepScreenOnFlow.collectAsState()
     val deskMode by viewModel.deskModeFlow.collectAsState()
     val faceMode by viewModel.faceModeFlow.collectAsState()
+    val externalPacks by viewModel.externalPacksFlow.collectAsState()
     val selectedScene by viewModel.sceneFlow.collectAsState()
     val weatherSnap by viewModel.weatherFlow.collectAsState()
     val mcpOverrideScene by SceneAutoDetector.mcpOverrideSceneFlow.collectAsState()
     val deskThemeName by viewModel.deskThemeNameFlow.collectAsState()
     val playbackState by LocalMusicPlayer.stateFlow.collectAsState()
+
+    val activeExternalPack = remember(faceMode, externalPacks) {
+        if (faceMode.startsWith("EXT:")) {
+            val id = faceMode.removePrefix("EXT:")
+            externalPacks.firstOrNull { it.id == id }
+        } else null
+    }
+    val isWebpCharacter = activeExternalPack != null
 
     // 自动检测节日与时间（每分钟随时钟刷新）
     var festivalInfo by remember { mutableStateOf(SceneAutoDetector.detectFestivalScene()) }
@@ -199,23 +209,29 @@ fun ChatScreen(
     // 场景优先级：手动锁定 > 语音/MCP > 音乐播放(待机) > 对话关键词 > 节日 > 天气(雨雪/晴) > 夜晚
     val resolvedSceneInfo: AutoSceneInfo? = remember(
         selectedScene, mcpOverrideScene, playbackState.isPlaying,
-        deviceState, emotion, textSceneInfo, festivalInfo, weatherSnap, timeSceneInfo, faceMode
+        deviceState, emotion, textSceneInfo, festivalInfo, weatherSnap, timeSceneInfo,
+        isWebpCharacter, activeExternalPack
     ) {
+        fun allowed(s: String?): Boolean {
+            if (s == null) return false
+            return activeExternalPack == null || s in activeExternalPack.scenes
+        }
         when {
-            faceMode != "PAOFU" -> null
-            selectedScene != null -> AutoSceneInfo(selectedScene, "手动")
-            mcpOverrideScene != null -> mcpOverrideScene
+            !isWebpCharacter -> null
+            selectedScene != null && allowed(selectedScene) -> AutoSceneInfo(selectedScene, "手动")
+            mcpOverrideScene != null && allowed(mcpOverrideScene!!.scene) -> mcpOverrideScene
             playbackState.isPlaying &&
                 deviceState != DeviceState.SPEAKING &&
                 deviceState != DeviceState.LISTENING &&
-                emotion.lowercase() == "neutral" -> AutoSceneInfo("music", "播放")
-            textSceneInfo != null -> textSceneInfo
-            festivalInfo != null -> festivalInfo
-            weatherSnap?.scene != null -> AutoSceneInfo(
+                emotion.lowercase() == "neutral" &&
+                allowed("music") -> AutoSceneInfo("music", "播放")
+            textSceneInfo != null && allowed(textSceneInfo!!.scene) -> textSceneInfo
+            festivalInfo != null && allowed(festivalInfo!!.scene) -> festivalInfo
+            weatherSnap?.scene != null && allowed(weatherSnap!!.scene) -> AutoSceneInfo(
                 weatherSnap!!.scene,
                 "${weatherSnap!!.label}${if (weatherSnap!!.tempC.isNotBlank()) " ${weatherSnap!!.tempC}°C" else ""}"
             )
-            timeSceneInfo != null -> timeSceneInfo
+            timeSceneInfo != null && allowed(timeSceneInfo!!.scene) -> timeSceneInfo
             else -> null
         }
     }
@@ -270,10 +286,10 @@ fun ChatScreen(
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(deskTheme.bgTop, deskTheme.bgBottom)))
     ) {
-        if (deskMode && (faceMode == "PAOFU" || deskTheme == DeskTheme.PAOFU_COZY)) {
+        if (deskMode && (isWebpCharacter || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.MUSI_MIST)) {
             PaofuBackdrop(
                 theme = deskTheme,
-                scene = if (faceMode == "PAOFU") effectiveScene else null
+                scene = if (isWebpCharacter) effectiveScene else null
             )
         }
         Column(
@@ -311,9 +327,9 @@ fun ChatScreen(
                         }
                     )
                     if (deskMode) {
-                        val faceLabel = when (faceMode) {
-                            "PAOFU" -> "泡芙"
-                            "ROBOT" -> "大眼"
+                        val faceLabel = when {
+                            activeExternalPack != null -> activeExternalPack.label
+                            faceMode == "ROBOT" || faceMode.startsWith("EXT:") -> "大眼"
                             else -> "Emoji"
                         }
                         FilterChip(
@@ -347,7 +363,7 @@ fun ChatScreen(
                             }
                         )
                     }
-                    if (deskMode && faceMode == "PAOFU") {
+                    if (deskMode && isWebpCharacter) {
                         val sceneText = when {
                             selectedScene != null -> sceneLabelMap[selectedScene] ?: selectedScene!!
                             effectiveScene != null -> "自动·${sceneLabelMap[effectiveScene] ?: effectiveScene}"
@@ -460,6 +476,7 @@ fun ChatScreen(
                     modifier = Modifier.weight(1f),
                     deskTheme = deskTheme,
                     faceMode = faceMode,
+                    externalPack = activeExternalPack,
                     scene = effectiveScene,
                     sceneReason = resolvedSceneInfo?.reason,
                     clockText = clockText,
@@ -615,6 +632,7 @@ private fun DeskDockView(
     modifier: Modifier = Modifier,
     deskTheme: DeskTheme,
     faceMode: String,
+    externalPack: ExternalThemePack? = null,
     scene: String?,
     sceneReason: String? = null,
     clockText: String,
@@ -662,8 +680,8 @@ private fun DeskDockView(
         }
     }
 
-    val petReactions = remember {
-        listOf(
+    val petReactions = remember(externalPack?.id) {
+        val all = listOf(
             "happy" to "摸摸头好开心！",
             "loving" to "贴贴~ 最喜欢你啦",
             "winking" to "给你抛个媚眼！",
@@ -672,6 +690,11 @@ private fun DeskDockView(
             "sparkle" to "哇，眼睛亮晶晶✨",
             "laughing" to "哈哈好痒呀！"
         )
+        if (externalPack != null && externalPack.emotions.isNotEmpty()) {
+            all.filter { it.first in externalPack.emotions }.ifEmpty {
+                externalPack.emotions.map { it to "戳一戳好开心！" }
+            }
+        } else all
     }
 
     Column(
@@ -701,9 +724,10 @@ private fun DeskDockView(
         }
 
         // 中央动态表情区域（轻点脸蛋戳一戳卖萌；对话请点底部大按钮）
+        var useIdleLoop by remember { mutableStateOf(false) }
         Box(
             modifier = Modifier
-                .widthIn(max = if (faceMode == "PAOFU") 620.dp else 560.dp)
+                .widthIn(max = if (externalPack != null) 620.dp else 560.dp)
                 .fillMaxWidth()
                 .clickable {
                     if (faceMode != "EMOJI") {
@@ -717,17 +741,26 @@ private fun DeskDockView(
                 },
             contentAlignment = Alignment.Center
         ) {
-            when (faceMode) {
-                "PAOFU" -> {
+            when {
+                externalPack != null -> {
+                    val activeScene = if (petEmotion != null) null else scene
+                    val extFile = externalPack.resolveFile(
+                        emotion = petEmotion ?: emotion,
+                        deviceState = deviceState,
+                        scene = activeScene,
+                        useLoop = useIdleLoop && petEmotion == null
+                    )
                     PaofuFace(
                         emotion = emotion,
                         deviceState = deviceState,
+                        externalFile = extFile,
                         petEmotion = petEmotion,
                         petPulseKey = petPulseKey,
-                        scene = if (petEmotion != null) null else scene
+                        scene = activeScene,
+                        onIdleChanged = { useIdleLoop = it }
                     )
                 }
-                "ROBOT" -> {
+                faceMode == "ROBOT" || faceMode.startsWith("EXT:") -> {
                     RobotFace(
                         emotion = emotion,
                         deviceState = deviceState,
@@ -758,8 +791,9 @@ private fun DeskDockView(
         }
 
         // 状态 + 情绪/场景胶囊
+        val isWebpMode = externalPack != null
         val displayEmotion = petEmotion ?: emotion
-        val tagLabel = if (faceMode == "PAOFU" && petEmotion == null && scene != null) {
+        val tagLabel = if (isWebpMode && petEmotion == null && scene != null) {
             val sLabel = sceneLabelMap[scene] ?: scene
             if (!sceneReason.isNullOrBlank() && sceneReason != "手动" && sceneReason != sLabel) {
                 "$sceneReason · $sLabel"

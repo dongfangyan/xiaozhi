@@ -16,8 +16,8 @@ android {
         applicationId = "info.dourok.voicebot"
         minSdk = 24
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.0-P601-v11"
+        versionCode = 15
+        versionName = "1.0-P601-v14"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

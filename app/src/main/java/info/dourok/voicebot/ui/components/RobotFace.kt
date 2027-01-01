@@ -98,6 +98,18 @@ enum class DeskTheme(
         cheekColor = Color(0xFFFFA09C),
         textPrimary = Color(0xFFFFF6EC),
         textSecondary = Color(0xFFE0BFAE)
+    ),
+    MUSI_MIST(
+        label = "慕思雾蓝",
+        bgTop = Color(0xFF141D28),
+        bgBottom = Color(0xFF223346),
+        surface = Color(0xFF2B3E52),
+        eyeColor = Color(0xFFF7EFE2),
+        eyeGlow = Color(0xFF8DB8DE),
+        accent = Color(0xFF7EAAD4),
+        cheekColor = Color(0xFFF6A6B5),
+        textPrimary = Color(0xFFF5F2EC),
+        textSecondary = Color(0xFFB4C7DA)
     )
 }
 

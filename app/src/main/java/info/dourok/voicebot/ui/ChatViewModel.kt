@@ -25,6 +25,8 @@ import info.dourok.voicebot.protocol.ListeningMode
 import info.dourok.voicebot.protocol.MqttProtocol
 import info.dourok.voicebot.protocol.Protocol
 import info.dourok.voicebot.protocol.WebsocketProtocol
+import info.dourok.voicebot.ui.components.ExternalThemeManager
+import info.dourok.voicebot.ui.components.ExternalThemePack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -70,8 +72,13 @@ class ChatViewMode @Inject constructor(
     val keepScreenOnFlow = MutableStateFlow(true)
     val deskModeFlow = MutableStateFlow(true)
     val faceModeFlow = MutableStateFlow(
-        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-            .getString("face_mode", "PAOFU") ?: "PAOFU"
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).let { sp ->
+            val saved = sp.getString("face_mode", "EXT:paofu") ?: "EXT:paofu"
+            if (saved == "PAOFU") {
+                sp.edit().putString("face_mode", "EXT:paofu").apply()
+                "EXT:paofu"
+            } else saved
+        }
     )
     val sceneFlow = MutableStateFlow(
         context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
@@ -88,6 +95,7 @@ class ChatViewMode @Inject constructor(
         }
     )
     val weatherFlow = MutableStateFlow<WeatherSnapshot?>(null)
+    val externalPacksFlow = MutableStateFlow<List<ExternalThemePack>>(emptyList())
 
     var encoder: OpusEncoder? = null
     var decoder: OpusDecoder? = null
@@ -105,9 +113,17 @@ class ChatViewMode @Inject constructor(
         }
 
     init {
+        refreshExternalThemes()
         startSession()
         observeProtocolEvents()
         startWeatherRefreshLoop()
+    }
+
+    fun refreshExternalThemes() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val packs = ExternalThemeManager.scanPacks(context)
+            externalPacksFlow.value = packs
+        }
     }
 
     private fun startWeatherRefreshLoop() {
@@ -333,20 +349,30 @@ class ChatViewMode @Inject constructor(
     }
 
     fun toggleFaceMode() {
-        val next = when (faceModeFlow.value) {
-            "PAOFU" -> "ROBOT"
-            "ROBOT" -> "EMOJI"
-            else -> "PAOFU"
+        val extModes = externalPacksFlow.value.map { "EXT:${it.id}" }
+        val modes = buildList {
+            addAll(extModes)
+            add("ROBOT")
+            add("EMOJI")
         }
+        val idx = modes.indexOf(faceModeFlow.value)
+        val next = modes[(idx + 1) % modes.size]
         faceModeFlow.value = next
         val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
         prefs.edit().putString("face_mode", next).apply()
-        if (next == "PAOFU") {
-            deskThemeNameFlow.value = "PAOFU_COZY"
-            prefs.edit().putString("desk_theme", "PAOFU_COZY").apply()
-        } else if (next == "ROBOT" && deskThemeNameFlow.value == "PAOFU_COZY") {
-            deskThemeNameFlow.value = "CYBER_CYAN"
-            prefs.edit().putString("desk_theme", "CYBER_CYAN").apply()
+        when {
+            next.startsWith("EXT:") -> {
+                val packId = next.removePrefix("EXT:")
+                val packTheme = externalPacksFlow.value.firstOrNull { it.id == packId }?.defaultThemeName
+                if (!packTheme.isNullOrBlank()) {
+                    deskThemeNameFlow.value = packTheme
+                    prefs.edit().putString("desk_theme", packTheme).apply()
+                }
+            }
+            next == "ROBOT" && (deskThemeNameFlow.value == "PAOFU_COZY" || deskThemeNameFlow.value == "MUSI_MIST") -> {
+                deskThemeNameFlow.value = "CYBER_CYAN"
+                prefs.edit().putString("desk_theme", "CYBER_CYAN").apply()
+            }
         }
     }
 
@@ -356,8 +382,17 @@ class ChatViewMode @Inject constructor(
     )
 
     fun cycleScene() {
-        val currentIdx = sceneCycleList.indexOf(sceneFlow.value)
-        val next = sceneCycleList[(currentIdx + 1) % sceneCycleList.size]
+        val activeExtPack = faceModeFlow.value.takeIf { it.startsWith("EXT:") }?.let { mode ->
+            val id = mode.removePrefix("EXT:")
+            externalPacksFlow.value.firstOrNull { it.id == id }
+        }
+        val cycleList: List<String?> = if (activeExtPack != null && activeExtPack.scenes.isNotEmpty()) {
+            listOf(null) + activeExtPack.scenes
+        } else {
+            sceneCycleList
+        }
+        val currentIdx = cycleList.indexOf(sceneFlow.value)
+        val next = cycleList[(currentIdx + 1) % cycleList.size]
         sceneFlow.value = next
         if (next == null) SceneAutoDetector.setMcpScene(null)
         context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).edit().apply {
@@ -380,13 +415,23 @@ class ChatViewMode @Inject constructor(
             context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
                 .edit().remove("paofu_scene").apply()
         }
-        display.setEmotion(previewEmotions[previewIndex % previewEmotions.size])
+        val activeExtPack = faceModeFlow.value.takeIf { it.startsWith("EXT:") }?.let { mode ->
+            val id = mode.removePrefix("EXT:")
+            externalPacksFlow.value.firstOrNull { it.id == id }
+        }
+        val list = if (activeExtPack != null && activeExtPack.emotions.isNotEmpty()) {
+            activeExtPack.emotions
+        } else {
+            previewEmotions
+        }
+        display.setEmotion(list[previewIndex % list.size])
         previewIndex++
     }
 
     fun toggleDeskTheme() {
         val next = when (deskThemeNameFlow.value) {
-            "PAOFU_COZY" -> "CYBER_CYAN"
+            "PAOFU_COZY" -> "MUSI_MIST"
+            "MUSI_MIST" -> "CYBER_CYAN"
             "CYBER_CYAN" -> "WARM_CUTE"
             "WARM_CUTE" -> "NEON_SAKURA"
             else -> "PAOFU_COZY"
