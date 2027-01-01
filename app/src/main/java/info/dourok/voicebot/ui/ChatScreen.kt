@@ -8,10 +8,13 @@ import android.net.Uri
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -21,12 +24,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,6 +50,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
@@ -56,9 +64,6 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -166,7 +171,6 @@ private val sceneLabelMap = mapOf(
     "music" to "听歌"
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChatScreen(
     viewModel: ChatViewMode = hiltViewModel(),
@@ -337,6 +341,12 @@ fun ChatScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(deskTheme.bgTop, deskTheme.bgBottom)))
+            // 更多侧边条打开时，点条外空白处关闭；表情区/Dock 等可点击子元素优先响应，不被挡住
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                enabled = showMore
+            ) { showMore = false }
     ) {
         if (deskMode && (isWebpCharacter || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.MUSI_MIST || deskTheme == DeskTheme.BLACK_GOLD)) {
             PaofuBackdrop(
@@ -368,7 +378,7 @@ fun ChatScreen(
                     Text(text = "$dateText$weatherText", style = MaterialTheme.typography.bodyMedium, color = deskTheme.textSecondary)
                 }
                 Row {
-                    IconButton(onClick = { showMore = true }) {
+                    IconButton(onClick = { showMore = !showMore }) {
                         Icon(Icons.Default.MoreHoriz, contentDescription = "更多", tint = deskTheme.textSecondary)
                     }
                     IconButton(onClick = onOpenSettings) {
@@ -523,14 +533,48 @@ fun ChatScreen(
             }
         }
 
-        if (showMore) {
-            ModalBottomSheet(
-                onDismissRequest = { showMore = false },
-                sheetState = rememberModalBottomSheetState(),
-                containerColor = deskTheme.surface
+        // 更多：右侧滑入毛玻璃条，不遮挡左侧表情区与底部 Dock
+        AnimatedVisibility(
+            visible = showMore,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+        ) {
+            Surface(
+                shape = RoundedCornerShape(36.dp),
+                color = deskTheme.surface.copy(alpha = 0.78f),
+                shadowElevation = 18.dp,
+                modifier = Modifier
+                    .padding(end = 16.dp, top = 16.dp, bottom = 16.dp)
+                    .width(240.dp)
+                    .fillMaxHeight()
+                    .border(
+                        width = 1.dp,
+                        color = deskTheme.textSecondary.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(36.dp)
+                    )
+                    // 吞掉条内点击，避免冒泡到根布局把面板关掉
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { }
             ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
-                    Text("更多", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 24.dp, vertical = 20.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("更多", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                        IconButton(onClick = { showMore = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "关闭更多", tint = deskTheme.textSecondary)
+                        }
+                    }
                     Spacer(modifier = Modifier.height(12.dp))
                     MoreRow("显示", if (deskMode) "桌搭" else "列表", deskTheme) { viewModel.toggleDeskMode() }
                     if (deskMode) {
