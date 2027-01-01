@@ -29,6 +29,7 @@ import info.dourok.voicebot.protocol.Protocol
 import info.dourok.voicebot.protocol.WebsocketProtocol
 import info.dourok.voicebot.ui.components.ExternalThemeManager
 import info.dourok.voicebot.ui.components.ExternalThemePack
+import info.dourok.voicebot.ui.theme.AppThemeState
 import info.dourok.voicebot.widget.XiaozhiWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -89,14 +90,16 @@ class ChatViewMode @Inject constructor(
     )
     val deskThemeNameFlow = MutableStateFlow(
         context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).let { sp ->
-            if (!sp.getBoolean("paofu_theme_migrated_v9", false) && faceModeFlow.value == "PAOFU") {
-                sp.edit().putString("desk_theme", "PAOFU_COZY").putBoolean("paofu_theme_migrated_v9", true).apply()
-                "PAOFU_COZY"
-            } else {
-                sp.getString("desk_theme", "PAOFU_COZY") ?: "PAOFU_COZY"
+            val saved = sp.getString("desk_theme", "SAKURA_FRESH") ?: "SAKURA_FRESH"
+            val normalized = if (saved == "BLACK_GOLD") "BLACK_GOLD" else "SAKURA_FRESH"
+            if (saved != normalized) {
+                sp.edit().putString("desk_theme", normalized).apply()
             }
+            AppThemeState.isDarkFlow.value = normalized == "BLACK_GOLD"
+            normalized
         }
     )
+    val emotionPreviewActiveFlow = MutableStateFlow(false)
     val weatherFlow = MutableStateFlow<WeatherSnapshot?>(SceneAutoDetector.loadCachedWeather(context))
     /** 手动定位城市：空字符串 = 按 IP 自动定位 */
     val weatherCityFlow = MutableStateFlow(
@@ -533,20 +536,6 @@ class ChatViewMode @Inject constructor(
         faceModeFlow.value = next
         val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
         prefs.edit().putString("face_mode", next).apply()
-        when {
-            next.startsWith("EXT:") -> {
-                val packId = next.removePrefix("EXT:")
-                val packTheme = externalPacksFlow.value.firstOrNull { it.id == packId }?.defaultThemeName
-                if (!packTheme.isNullOrBlank()) {
-                    deskThemeNameFlow.value = packTheme
-                    prefs.edit().putString("desk_theme", packTheme).apply()
-                }
-            }
-            next == "ROBOT" && (deskThemeNameFlow.value == "PAOFU_COZY" || deskThemeNameFlow.value == "MUSI_MIST") -> {
-                deskThemeNameFlow.value = "CYBER_CYAN"
-                prefs.edit().putString("desk_theme", "CYBER_CYAN").apply()
-            }
-        }
     }
 
     private val sceneCycleList: List<String?> = listOf(
@@ -555,6 +544,7 @@ class ChatViewMode @Inject constructor(
     )
 
     fun setScene(scene: String?) {
+        emotionPreviewActiveFlow.value = false
         sceneFlow.value = scene
         if (scene == null) SceneAutoDetector.setMcpScene(null)
         context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).edit().apply {
@@ -587,8 +577,12 @@ class ChatViewMode @Inject constructor(
     private var previewIndex = 0
 
     fun previewNextEmotion() {
+        emotionPreviewActiveFlow.value = true
         if (sceneFlow.value != null) {
-            setScene(null)
+            sceneFlow.value = null
+            SceneAutoDetector.setMcpScene(null)
+            context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).edit()
+                .remove("paofu_scene").apply()
         } else {
             SceneAutoDetector.setMcpScene(null)
         }
@@ -606,16 +600,9 @@ class ChatViewMode @Inject constructor(
     }
 
     fun toggleDeskTheme() {
-        val next = when (deskThemeNameFlow.value) {
-            "PAOFU_COZY" -> "MUSI_MIST"
-            "MUSI_MIST" -> "CYBER_CYAN"
-            "CYBER_CYAN" -> "WARM_CUTE"
-            "WARM_CUTE" -> "NEON_SAKURA"
-            "NEON_SAKURA" -> "SAKURA_FRESH"
-            "SAKURA_FRESH" -> "BLACK_GOLD"
-            else -> "PAOFU_COZY"
-        }
+        val next = if (deskThemeNameFlow.value == "BLACK_GOLD") "SAKURA_FRESH" else "BLACK_GOLD"
         deskThemeNameFlow.value = next
+        AppThemeState.isDarkFlow.value = next == "BLACK_GOLD"
         context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
             .edit().putString("desk_theme", next).apply()
     }

@@ -55,6 +55,7 @@ import info.dourok.voicebot.ui.LiteracyState
 import info.dourok.voicebot.ui.MusicScreen
 import info.dourok.voicebot.ui.ServerFormScreen
 import info.dourok.voicebot.widget.XiaozhiWidgetProvider
+import info.dourok.voicebot.ui.theme.AppThemeState
 import info.dourok.voicebot.ui.theme.VoicebotclientandroidTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,9 +85,12 @@ class MainActivity : ComponentActivity() {
         } else {
             Log.d("MainActivity", "Permissions granted")
         }
+        AppThemeState.isDarkFlow.value =
+            getSharedPreferences("app_prefs", MODE_PRIVATE).getString("desk_theme", "SAKURA_FRESH") == "BLACK_GOLD"
         enableEdgeToEdge()
         setContent {
-            VoicebotclientandroidTheme {
+            val isDark by AppThemeState.isDarkFlow.collectAsState()
+            VoicebotclientandroidTheme(darkTheme = isDark) {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                     Column {
                         Spacer(modifier = Modifier.height(innerPadding.calculateTopPadding()))
@@ -135,14 +139,23 @@ fun AppNavigation(initialTarget: String? = null) {
         }
     }
 
-    NavHost(navController = navController, startDestination = "form") {
+    val autoOpenChat = androidx.compose.runtime.remember {
+        activity.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .getBoolean("has_connected_once", false)
+    }
+
+    NavHost(navController = navController, startDestination = if (autoOpenChat) "chat" else "form") {
         composable("form") { ServerFormScreen() }
         composable("activation") {
             ActivationScreen(onBack = { navController.popBackStack("form", inclusive = false) })
         }
         composable("chat") {
             ChatScreen(
-                onOpenSettings = { navController.popBackStack("form", inclusive = false) },
+                onOpenSettings = {
+                    if (!navController.popBackStack("form", inclusive = false)) {
+                        navController.navigate("form") { launchSingleTop = true }
+                    }
+                },
                 onOpenIrRemote = { navController.navigate("ir") },
                 onOpenMusic = { navController.navigate("music") }
             )

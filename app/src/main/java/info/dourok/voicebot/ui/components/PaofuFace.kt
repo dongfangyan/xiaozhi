@@ -131,28 +131,6 @@ fun PaofuFace(
             .fillMaxSize(),
         contentAlignment = Alignment.BottomCenter
     ) {
-        // 紧贴脚底的柔和羽化接触阴影
-        val shadowScale = (1f - (translationY.coerceAtMost(0f) / -80f)).coerceIn(0.72f, 1.05f)
-        val shadowX = translationX
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth(0.32f * shadowScale)
-                .height(22.dp)
-                .graphicsLayer {
-                    this.translationX = shadowX
-                    this.translationY = -20.dp.toPx()
-                    alpha = 0.34f * shadowScale
-                }
-        ) {
-            drawOval(
-                brush = Brush.radialGradient(
-                    colors = listOf(Color.Black, Color.Transparent),
-                    center = Offset(size.width / 2f, size.height * 0.5f),
-                    radius = size.width * 0.52f
-                )
-            )
-        }
-
         val faceModifier = Modifier
             .fillMaxHeight(0.98f)
             .graphicsLayer {

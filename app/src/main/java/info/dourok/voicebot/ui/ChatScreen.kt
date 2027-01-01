@@ -204,6 +204,7 @@ fun ChatScreen(
     val weatherRecentCities by viewModel.weatherRecentCitiesFlow.collectAsState()
     val mcpOverrideScene by SceneAutoDetector.mcpOverrideSceneFlow.collectAsState()
     val deskThemeName by viewModel.deskThemeNameFlow.collectAsState()
+    val emotionPreviewActive by viewModel.emotionPreviewActiveFlow.collectAsState()
     val playbackState by LocalMusicPlayer.stateFlow.collectAsState()
 
     val activeExternalPack = remember(faceMode, externalPacks) {
@@ -276,7 +277,7 @@ fun ChatScreen(
     val resolvedSceneInfo: AutoSceneInfo? = remember(
         selectedScene, mcpOverrideScene, anyMusicPlaying, playbackState.isPlaying,
         deviceState, textSceneInfo, festivalInfo, weatherSnap, timeSceneInfo,
-        isWebpCharacter, activeExternalPack
+        isWebpCharacter, activeExternalPack, emotionPreviewActive
     ) {
         fun allowed(s: String?): Boolean {
             if (s == null) return false
@@ -290,6 +291,7 @@ fun ChatScreen(
             }
             textSceneInfo != null && allowed(textSceneInfo!!.scene) -> textSceneInfo
             selectedScene != null && allowed(selectedScene) -> AutoSceneInfo(selectedScene, "手动")
+            emotionPreviewActive -> null
             festivalInfo != null && allowed(festivalInfo!!.scene) -> festivalInfo
             weatherSnap?.scene != null && allowed(weatherSnap!!.scene) -> AutoSceneInfo(
                 weatherSnap!!.scene,
@@ -302,7 +304,7 @@ fun ChatScreen(
     val effectiveScene = resolvedSceneInfo?.scene
 
     val deskTheme = remember(deskThemeName) {
-        DeskTheme.entries.firstOrNull { it.name == deskThemeName } ?: DeskTheme.CYBER_CYAN
+        if (deskThemeName == "BLACK_GOLD") DeskTheme.BLACK_GOLD else DeskTheme.SAKURA_FRESH
     }
 
     var showTextInput by remember { mutableStateOf(false) }
@@ -361,12 +363,7 @@ fun ChatScreen(
                 enabled = showMore || showWeather
             ) { showMore = false; showWeather = false }
     ) {
-        if (deskMode && (isWebpCharacter || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.MUSI_MIST || deskTheme == DeskTheme.BLACK_GOLD)) {
-            PaofuBackdrop(
-                theme = deskTheme,
-                scene = if (isWebpCharacter) effectiveScene else null
-            )
-        }
+        // 已去掉角色场景自带背景，统一使用 App 双主题渐变（少女清新粉白 / 黑金）
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -375,26 +372,12 @@ fun ChatScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 顶部：只留时钟/日期/天气 + 设置（更多已移到底部 Dock，避免与设置误触）
+            // 顶部：右侧只留设置按钮（更多已移到底部 Dock，时钟/天气居中且可点天气定位）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.End
             ) {
-                Column {
-                    Text(text = clockText, fontSize = 30.sp, fontWeight = FontWeight.Light, color = deskTheme.textPrimary)
-                    val weatherText = weatherSnap?.let {
-                        val zhLabel = SceneAutoDetector.localizeWeatherLabel(0, it.label, it.scene)
-                        val zhArea = SceneAutoDetector.localizeAreaName(it.area)
-                        " · $zhLabel${if (it.tempC.isNotBlank()) " ${it.tempC}°C" else ""}${if (zhArea.isNotBlank()) " · $zhArea" else ""}"
-                    } ?: ""
-                    Text(
-                        text = "$dateText${weatherText.ifEmpty { " · 天气定位" }} ›",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = deskTheme.textSecondary,
-                        modifier = Modifier.clickable { showMore = false; showWeather = true }
-                    )
-                }
                 // 设置单独放右上角，加大点击区，与其他按钮拉开距离防误触
                 IconButton(
                     onClick = onOpenSettings,

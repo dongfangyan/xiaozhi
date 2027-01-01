@@ -18,9 +18,11 @@
         android:gravity="center_vertical"
         android:orientation="horizontal">
         <TextView
+            android:id="@+id/widget_brand"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:paddingRight="8dp"
             android:text="小智AI"
             android:textColor="#FF96828C"
             android:textSize="13sp"
@@ -89,7 +91,11 @@
         </LinearLayout>
     </LinearLayout>
 
-    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#66E6BECD" />
+    <FrameLayout
+        android:id="@+id/widget_divider_1"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#66E6BECD" />
     <!-- 底部 2×2 无框文字+分隔线 -->
     <LinearLayout
         android:layout_width="match_parent"
@@ -120,7 +126,11 @@
             android:textSize="13sp" />
     </LinearLayout>
 
-    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#4DE6C8D4" />
+    <FrameLayout
+        android:id="@+id/widget_divider_2"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#4DE6C8D4" />
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

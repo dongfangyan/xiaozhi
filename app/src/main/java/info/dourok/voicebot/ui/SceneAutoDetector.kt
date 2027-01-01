@@ -261,7 +261,7 @@ object SceneAutoDetector {
                     ?.optString("value")
                     .orEmpty()
                     .trim()
-                val area = localizeAreaName(rawArea)
+                val area = if (city.isNotBlank()) city.trim() else localizeAreaName(rawArea)
 
                 val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 val isDay = hour in 7..17
