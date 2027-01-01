@@ -11,8 +11,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -296,8 +295,7 @@ fun RobotFace(
 
     Canvas(
         modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(1.9f)
+            .fillMaxSize()
     ) {
         val w = size.width * petScale
         val h = size.height * petScale
