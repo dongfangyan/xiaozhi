@@ -9,6 +9,7 @@ import android.content.Intent
 import android.widget.RemoteViews
 import info.dourok.voicebot.MainActivity
 import info.dourok.voicebot.R
+import info.dourok.voicebot.device.DailyTaskManager
 import info.dourok.voicebot.music.LocalMusicPlayer
 import info.dourok.voicebot.ui.SceneAutoDetector
 
@@ -105,6 +106,23 @@ class XiaozhiWidgetProvider : AppWidgetProvider() {
                 views.setTextViewText(R.id.widget_temp, "--°")
             }
 
+            // 今日任务进度 + 下一个未完成任务
+            val taskSnap = DailyTaskManager.snapshot(context)
+            views.setTextViewText(
+                R.id.widget_task_progress,
+                "今日任务 ${taskSnap.doneCount}/${taskSnap.totalCount}" +
+                    if (taskSnap.streakDays > 0) " 🔥${taskSnap.streakDays}天" else ""
+            )
+            views.setTextViewText(
+                R.id.widget_task_next,
+                when {
+                    taskSnap.totalCount == 0 -> "点我添加任务"
+                    taskSnap.nextTask != null -> "▶ 下一个：${taskSnap.nextTask.name}"
+                    else -> "🎆 今日全部完成"
+                }
+            )
+            views.setOnClickPendingIntent(R.id.widget_task_row, pendingLaunch(context, 105, "tasks"))
+
             val isPlaying = LocalMusicPlayer.stateFlow.value.isPlaying
             views.setTextViewText(R.id.widget_btn_music, if (isPlaying) "⏸ 暂停" else "♪ 放歌")
 
@@ -126,6 +144,8 @@ class XiaozhiWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_btn_music, primaryColor)
             views.setTextColor(R.id.widget_btn_literacy, primaryColor)
             views.setTextColor(R.id.widget_btn_ir, primaryColor)
+            views.setTextColor(R.id.widget_task_progress, primaryColor)
+            views.setTextColor(R.id.widget_task_next, secondaryColor)
             views.setInt(R.id.widget_divider_1, "setBackgroundColor", divider1Color)
             views.setInt(R.id.widget_divider_2, "setBackgroundColor", divider2Color)
 
