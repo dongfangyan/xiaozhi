@@ -82,18 +82,20 @@ object IrEncoders {
         val byte0 = reverseBits8(sumRaw)
 
         val bytes = intArrayOf(byte5, byte4, byte3, byte2, byte1, byte0)
-        val pulses = ArrayList<Int>(2 + bytes.size * 16 + 2)
-        // 单帧发送（len=100），避免三星 sec_ir FPGA 缓冲过大
-        pulses.add(4480)
-        pulses.add(4480)
-        for (b in bytes) {
-            for (bit in 7 downTo 0) {
-                pulses.add(560)
-                pulses.add(if (((b shr bit) and 1) == 1) 1680 else 560)
+        val pulses = ArrayList<Int>((2 + bytes.size * 16 + 2) * 2)
+        // 美的 48-bit 协议标准要求连续发送 2 帧（kMideaMinRepeat=1，共 200 ints）
+        repeat(2) {
+            pulses.add(4480)
+            pulses.add(4480)
+            for (b in bytes) {
+                for (bit in 7 downTo 0) {
+                    pulses.add(560)
+                    pulses.add(if (((b shr bit) and 1) == 1) 1680 else 560)
+                }
             }
+            pulses.add(560)
+            pulses.add(5250)
         }
-        pulses.add(560)
-        pulses.add(5600)
         return IrSignal(38000, pulses.toIntArray())
     }
 
@@ -145,22 +147,25 @@ object IrEncoders {
             intArrayOf(byte2, byte1, byte0)
         }
 
-        val pulses = ArrayList<Int>(100)
-        pulses.add(4692)
-        pulses.add(4416)
-        for (seg in bytes) {
-            for (bit in 7 downTo 0) {
-                pulses.add(552)
-                pulses.add(if (((seg shr bit) and 1) == 1) 1656 else 552)
+        val pulses = ArrayList<Int>(200)
+        // COOLIX / 美的空调接收头强制校验连续 2 帧一致（kCoolixMinRepeat=1，共 200 ints，实测与小米万能遥控一致）
+        repeat(2) {
+            pulses.add(4450)
+            pulses.add(4450)
+            for (seg in bytes) {
+                for (bit in 7 downTo 0) {
+                    pulses.add(540)
+                    pulses.add(if (((seg shr bit) and 1) == 1) 1620 else 540)
+                }
+                val inv = seg xor 0xFF
+                for (bit in 7 downTo 0) {
+                    pulses.add(540)
+                    pulses.add(if (((inv shr bit) and 1) == 1) 1620 else 540)
+                }
             }
-            val inv = seg xor 0xFF
-            for (bit in 7 downTo 0) {
-                pulses.add(552)
-                pulses.add(if (((inv shr bit) and 1) == 1) 1656 else 552)
-            }
+            pulses.add(540)
+            pulses.add(5252)
         }
-        pulses.add(552)
-        pulses.add(5244)
         return IrSignal(38000, pulses.toIntArray())
     }
 

@@ -86,6 +86,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import info.dourok.voicebot.music.LocalMusicPlayer
 import info.dourok.voicebot.ui.components.DeskTheme
+import info.dourok.voicebot.ui.components.PaofuBackdrop
+import info.dourok.voicebot.ui.components.PaofuFace
 import info.dourok.voicebot.ui.components.RobotFace
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -142,6 +144,21 @@ private val emotionLabelMap = mapOf(
     "sparkle" to "星星眼"
 )
 
+private val sceneLabelMap = mapOf(
+    "snow" to "下雪",
+    "rain" to "下雨",
+    "newyear" to "新年",
+    "office" to "办公",
+    "sunny" to "晴天",
+    "study" to "学习",
+    "birthday" to "生日",
+    "night" to "夜晚",
+    "sport" to "运动",
+    "cooking" to "做饭",
+    "travel" to "旅行",
+    "music" to "听歌"
+)
+
 @Composable
 fun ChatScreen(
     viewModel: ChatViewMode = hiltViewModel(),
@@ -157,9 +174,52 @@ fun ChatScreen(
     val statusHint by viewModel.statusHintFlow.collectAsState()
     val keepScreenOn by viewModel.keepScreenOnFlow.collectAsState()
     val deskMode by viewModel.deskModeFlow.collectAsState()
-    val useRobotFace by viewModel.useRobotFaceFlow.collectAsState()
+    val faceMode by viewModel.faceModeFlow.collectAsState()
+    val selectedScene by viewModel.sceneFlow.collectAsState()
+    val weatherSnap by viewModel.weatherFlow.collectAsState()
+    val mcpOverrideScene by SceneAutoDetector.mcpOverrideSceneFlow.collectAsState()
     val deskThemeName by viewModel.deskThemeNameFlow.collectAsState()
     val playbackState by LocalMusicPlayer.stateFlow.collectAsState()
+
+    // 自动检测节日与时间（每分钟随时钟刷新）
+    var festivalInfo by remember { mutableStateOf(SceneAutoDetector.detectFestivalScene()) }
+    var timeSceneInfo by remember { mutableStateOf(SceneAutoDetector.detectTimeScene()) }
+    var textSceneInfo by remember { mutableStateOf<AutoSceneInfo?>(null) }
+
+    LaunchedEffect(lastUserText, lastAssistantText) {
+        val detected = SceneAutoDetector.detectSceneFromText(lastAssistantText)
+            ?: SceneAutoDetector.detectSceneFromText(lastUserText)
+        if (detected != null) {
+            textSceneInfo = detected
+            delay(120_000L) // 对话触发的场景保持 2 分钟后回到自动规则
+            if (textSceneInfo == detected) textSceneInfo = null
+        }
+    }
+
+    // 场景优先级：手动锁定 > 语音/MCP > 音乐播放(待机) > 对话关键词 > 节日 > 天气(雨雪/晴) > 夜晚
+    val resolvedSceneInfo: AutoSceneInfo? = remember(
+        selectedScene, mcpOverrideScene, playbackState.isPlaying,
+        deviceState, emotion, textSceneInfo, festivalInfo, weatherSnap, timeSceneInfo, faceMode
+    ) {
+        when {
+            faceMode != "PAOFU" -> null
+            selectedScene != null -> AutoSceneInfo(selectedScene, "手动")
+            mcpOverrideScene != null -> mcpOverrideScene
+            playbackState.isPlaying &&
+                deviceState != DeviceState.SPEAKING &&
+                deviceState != DeviceState.LISTENING &&
+                emotion.lowercase() == "neutral" -> AutoSceneInfo("music", "播放")
+            textSceneInfo != null -> textSceneInfo
+            festivalInfo != null -> festivalInfo
+            weatherSnap?.scene != null -> AutoSceneInfo(
+                weatherSnap!!.scene,
+                "${weatherSnap!!.label}${if (weatherSnap!!.tempC.isNotBlank()) " ${weatherSnap!!.tempC}°C" else ""}"
+            )
+            timeSceneInfo != null -> timeSceneInfo
+            else -> null
+        }
+    }
+    val effectiveScene = resolvedSceneInfo?.scene
 
     val deskTheme = remember(deskThemeName) {
         DeskTheme.entries.firstOrNull { it.name == deskThemeName } ?: DeskTheme.CYBER_CYAN
@@ -190,6 +250,8 @@ fun ChatScreen(
             val now = Date()
             clockText = timeFmt.format(now)
             dateText = dateFmt.format(now)
+            festivalInfo = SceneAutoDetector.detectFestivalScene()
+            timeSceneInfo = SceneAutoDetector.detectTimeScene()
             delay(15000)
         }
     }
@@ -208,6 +270,12 @@ fun ChatScreen(
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(deskTheme.bgTop, deskTheme.bgBottom)))
     ) {
+        if (deskMode && (faceMode == "PAOFU" || deskTheme == DeskTheme.PAOFU_COZY)) {
+            PaofuBackdrop(
+                theme = deskTheme,
+                scene = if (faceMode == "PAOFU") effectiveScene else null
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -243,22 +311,27 @@ fun ChatScreen(
                         }
                     )
                     if (deskMode) {
+                        val faceLabel = when (faceMode) {
+                            "PAOFU" -> "泡芙"
+                            "ROBOT" -> "大眼"
+                            else -> "Emoji"
+                        }
                         FilterChip(
-                            selected = useRobotFace,
-                            onClick = { viewModel.toggleRobotFace() },
+                            selected = faceMode != "EMOJI",
+                            onClick = { viewModel.toggleFaceMode() },
                             colors = chipColors,
                             border = null,
-                            label = { Text(if (useRobotFace) "大眼" else "Emoji") },
+                            label = { Text(faceLabel) },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = if (useRobotFace) Icons.Default.AutoAwesome else Icons.Default.Face,
+                                    imageVector = if (faceMode == "EMOJI") Icons.Default.Face else Icons.Default.AutoAwesome,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
                         )
                     }
-                    if (deskMode && useRobotFace) {
+                    if (deskMode && faceMode != "EMOJI") {
                         FilterChip(
                             selected = false,
                             onClick = { viewModel.previewNextEmotion() },
@@ -268,6 +341,27 @@ fun ChatScreen(
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Default.Face,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        )
+                    }
+                    if (deskMode && faceMode == "PAOFU") {
+                        val sceneText = when {
+                            selectedScene != null -> sceneLabelMap[selectedScene] ?: selectedScene!!
+                            effectiveScene != null -> "自动·${sceneLabelMap[effectiveScene] ?: effectiveScene}"
+                            else -> "自动"
+                        }
+                        FilterChip(
+                            selected = selectedScene != null || effectiveScene != null,
+                            onClick = { viewModel.cycleScene() },
+                            colors = chipColors,
+                            border = null,
+                            label = { Text("场景·$sceneText") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Palette,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -365,7 +459,9 @@ fun ChatScreen(
                 DeskDockView(
                     modifier = Modifier.weight(1f),
                     deskTheme = deskTheme,
-                    useRobotFace = useRobotFace,
+                    faceMode = faceMode,
+                    scene = effectiveScene,
+                    sceneReason = resolvedSceneInfo?.reason,
                     clockText = clockText,
                     dateText = dateText,
                     emotion = emotion,
@@ -494,8 +590,9 @@ fun ChatScreen(
                     DeviceState.LISTENING -> deskTheme.accent
                     else -> deskTheme.surface
                 }
-                val btnFg = when (deviceState) {
-                    DeviceState.LISTENING -> Color(0xFF0A1420)
+                val btnFg = when {
+                    deviceState == DeviceState.LISTENING && deskTheme == DeskTheme.PAOFU_COZY -> Color(0xFFFFF8F2)
+                    deviceState == DeviceState.LISTENING -> Color(0xFF0A1420)
                     else -> deskTheme.textPrimary
                 }
                 Button(
@@ -517,7 +614,9 @@ fun ChatScreen(
 private fun DeskDockView(
     modifier: Modifier = Modifier,
     deskTheme: DeskTheme,
-    useRobotFace: Boolean,
+    faceMode: String,
+    scene: String?,
+    sceneReason: String? = null,
     clockText: String,
     dateText: String,
     emotion: String,
@@ -604,10 +703,10 @@ private fun DeskDockView(
         // 中央动态表情区域（轻点脸蛋戳一戳卖萌；对话请点底部大按钮）
         Box(
             modifier = Modifier
-                .widthIn(max = 560.dp)
+                .widthIn(max = if (faceMode == "PAOFU") 620.dp else 560.dp)
                 .fillMaxWidth()
                 .clickable {
-                    if (useRobotFace) {
+                    if (faceMode != "EMOJI") {
                         val (emo, tip) = petReactions.random()
                         petEmotion = emo
                         petHint = tip
@@ -618,44 +717,65 @@ private fun DeskDockView(
                 },
             contentAlignment = Alignment.Center
         ) {
-            if (useRobotFace) {
-                RobotFace(
-                    emotion = emotion,
-                    deviceState = deviceState,
-                    theme = deskTheme,
-                    petEmotion = petEmotion,
-                    petPulseKey = petPulseKey
-                )
-            } else {
-                when (deviceState) {
-                    DeviceState.CONNECTING, DeviceState.STARTING -> {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(120.dp),
-                            strokeWidth = 8.dp,
-                            color = deskTheme.accent
-                        )
-                    }
-                    else -> {
-                        Text(
-                            text = emotionEmojiMap[emotion.lowercase()] ?: "😐",
-                            modifier = Modifier.scale(emojiScale),
-                            style = TextStyle(fontSize = 148.sp, lineHeight = 160.sp)
-                        )
+            when (faceMode) {
+                "PAOFU" -> {
+                    PaofuFace(
+                        emotion = emotion,
+                        deviceState = deviceState,
+                        petEmotion = petEmotion,
+                        petPulseKey = petPulseKey,
+                        scene = if (petEmotion != null) null else scene
+                    )
+                }
+                "ROBOT" -> {
+                    RobotFace(
+                        emotion = emotion,
+                        deviceState = deviceState,
+                        theme = deskTheme,
+                        petEmotion = petEmotion,
+                        petPulseKey = petPulseKey
+                    )
+                }
+                else -> {
+                    when (deviceState) {
+                        DeviceState.CONNECTING, DeviceState.STARTING -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(120.dp),
+                                strokeWidth = 8.dp,
+                                color = deskTheme.accent
+                            )
+                        }
+                        else -> {
+                            Text(
+                                text = emotionEmojiMap[emotion.lowercase()] ?: "😐",
+                                modifier = Modifier.scale(emojiScale),
+                                style = TextStyle(fontSize = 148.sp, lineHeight = 160.sp)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 状态 + 情绪胶囊
+        // 状态 + 情绪/场景胶囊
         val displayEmotion = petEmotion ?: emotion
-        val emotionLabel = emotionLabelMap[displayEmotion.lowercase()] ?: displayEmotion
+        val tagLabel = if (faceMode == "PAOFU" && petEmotion == null && scene != null) {
+            val sLabel = sceneLabelMap[scene] ?: scene
+            if (!sceneReason.isNullOrBlank() && sceneReason != "手动" && sceneReason != sLabel) {
+                "$sceneReason · $sLabel"
+            } else {
+                "场景·$sLabel"
+            }
+        } else {
+            emotionLabelMap[displayEmotion.lowercase()] ?: displayEmotion
+        }
         val displayStatus = petHint ?: statusHint
         Surface(
             shape = RoundedCornerShape(50),
             color = deskTheme.surface.copy(alpha = 0.85f)
         ) {
             Text(
-                text = "$displayStatus · $emotionLabel",
+                text = "$displayStatus · $tagLabel",
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 7.dp),
                 style = MaterialTheme.typography.titleSmall,
                 color = deskTheme.textPrimary

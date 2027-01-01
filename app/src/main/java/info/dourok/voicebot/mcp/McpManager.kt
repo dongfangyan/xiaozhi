@@ -10,6 +10,7 @@ import info.dourok.voicebot.ir.IrDeviceStore
 import info.dourok.voicebot.ir.IrEncoders
 import info.dourok.voicebot.ir.IrTransmitter
 import info.dourok.voicebot.music.LocalMusicPlayer
+import info.dourok.voicebot.ui.SceneAutoDetector
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -223,6 +224,20 @@ class McpManager(private val context: Context) {
                     put("required", JSONArray().apply { put("action") })
                 })
             })
+            put(JSONObject().apply {
+                put("name", "self.scene.set")
+                put("description", "切换泡芙桌搭的动画场景，支持：auto(恢复节日/天气/时间自动切换)、snow(下雪)、rain(下雨)、newyear(新年)、office(办公)、sunny(晴天)、study(学习)、birthday(生日)、night(夜晚)、sport(运动)、cooking(做饭)、travel(旅行)、music(听歌)。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("scene", JSONObject().apply {
+                            put("type", "string")
+                            put("description", "场景名：auto/snow/rain/newyear/office/sunny/study/birthday/night/sport/cooking/travel/music")
+                        })
+                    })
+                    put("required", JSONArray().apply { put("scene") })
+                })
+            })
         }
         return JSONObject().apply { put("tools", tools) }
     }
@@ -259,6 +274,19 @@ class McpManager(private val context: Context) {
                 )
             }
             "self.music.control" -> controlMusic(args.optString("action").trim())
+            "self.scene.set" -> {
+                val scene = args.optString("scene").trim()
+                val low = scene.lowercase(Locale.getDefault())
+                if (low.isEmpty() || low == "auto" || low == "自动" || low == "none") {
+                    SceneAutoDetector.setMcpScene(null)
+                    toolTextResult("已恢复自动场景（按节日/天气/音乐/昼夜自动切换）", false)
+                } else if (low in SceneAutoDetector.VALID_SCENES) {
+                    SceneAutoDetector.setMcpScene(low, "语音")
+                    toolTextResult("已把泡芙场景切换到「$low」", false)
+                } else {
+                    toolTextResult("不支持的场景：$scene（支持 auto/snow/rain/newyear/office/sunny/study/birthday/night/sport/cooking/travel/music）", true)
+                }
+            }
             else -> toolTextResult("未知工具: $toolName", true)
         }
     }

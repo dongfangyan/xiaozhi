@@ -86,6 +86,18 @@ enum class DeskTheme(
         cheekColor = Color(0xFFFF78B4),
         textPrimary = Color(0xFFFFF0FA),
         textSecondary = Color(0xFFC8A6D4)
+    ),
+    PAOFU_COZY(
+        label = "泡芙暖红",
+        bgTop = Color(0xFF231517),
+        bgBottom = Color(0xFF3B1F21),
+        surface = Color(0xFF47292A),
+        eyeColor = Color(0xFFFFEBD2),
+        eyeGlow = Color(0xFFFF8178),
+        accent = Color(0xFFF25C54),
+        cheekColor = Color(0xFFFFA09C),
+        textPrimary = Color(0xFFFFF6EC),
+        textSecondary = Color(0xFFE0BFAE)
     )
 }
 

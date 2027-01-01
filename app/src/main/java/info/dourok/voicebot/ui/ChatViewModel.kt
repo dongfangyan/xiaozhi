@@ -69,11 +69,25 @@ class ChatViewMode @Inject constructor(
     val statusHintFlow = MutableStateFlow("正在连接小智服务器...")
     val keepScreenOnFlow = MutableStateFlow(true)
     val deskModeFlow = MutableStateFlow(true)
-    val useRobotFaceFlow = MutableStateFlow(true)
-    val deskThemeNameFlow = MutableStateFlow(
+    val faceModeFlow = MutableStateFlow(
         context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-            .getString("desk_theme", "CYBER_CYAN") ?: "CYBER_CYAN"
+            .getString("face_mode", "PAOFU") ?: "PAOFU"
     )
+    val sceneFlow = MutableStateFlow(
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .getString("paofu_scene", null)
+    )
+    val deskThemeNameFlow = MutableStateFlow(
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).let { sp ->
+            if (!sp.getBoolean("paofu_theme_migrated_v9", false) && faceModeFlow.value == "PAOFU") {
+                sp.edit().putString("desk_theme", "PAOFU_COZY").putBoolean("paofu_theme_migrated_v9", true).apply()
+                "PAOFU_COZY"
+            } else {
+                sp.getString("desk_theme", "PAOFU_COZY") ?: "PAOFU_COZY"
+            }
+        }
+    )
+    val weatherFlow = MutableStateFlow<WeatherSnapshot?>(null)
 
     var encoder: OpusEncoder? = null
     var decoder: OpusDecoder? = null
@@ -93,6 +107,19 @@ class ChatViewMode @Inject constructor(
     init {
         startSession()
         observeProtocolEvents()
+        startWeatherRefreshLoop()
+    }
+
+    private fun startWeatherRefreshLoop() {
+        viewModelScope.launch {
+            while (true) {
+                val city = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+                    .getString("weather_city", "") ?: ""
+                val snap = SceneAutoDetector.fetchWeather(city)
+                if (snap != null) weatherFlow.value = snap
+                delay(30L * 60L * 1000L) // 每 30 分钟静默刷新一次
+            }
+        }
     }
 
     private fun startSession() {
@@ -305,26 +332,64 @@ class ChatViewMode @Inject constructor(
         deskModeFlow.value = !deskModeFlow.value
     }
 
-    fun toggleRobotFace() {
-        useRobotFaceFlow.value = !useRobotFaceFlow.value
+    fun toggleFaceMode() {
+        val next = when (faceModeFlow.value) {
+            "PAOFU" -> "ROBOT"
+            "ROBOT" -> "EMOJI"
+            else -> "PAOFU"
+        }
+        faceModeFlow.value = next
+        val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putString("face_mode", next).apply()
+        if (next == "PAOFU") {
+            deskThemeNameFlow.value = "PAOFU_COZY"
+            prefs.edit().putString("desk_theme", "PAOFU_COZY").apply()
+        } else if (next == "ROBOT" && deskThemeNameFlow.value == "PAOFU_COZY") {
+            deskThemeNameFlow.value = "CYBER_CYAN"
+            prefs.edit().putString("desk_theme", "CYBER_CYAN").apply()
+        }
+    }
+
+    private val sceneCycleList: List<String?> = listOf(
+        null, "snow", "rain", "newyear", "office", "sunny", "study",
+        "birthday", "night", "sport", "cooking", "travel", "music"
+    )
+
+    fun cycleScene() {
+        val currentIdx = sceneCycleList.indexOf(sceneFlow.value)
+        val next = sceneCycleList[(currentIdx + 1) % sceneCycleList.size]
+        sceneFlow.value = next
+        if (next == null) SceneAutoDetector.setMcpScene(null)
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).edit().apply {
+            if (next == null) remove("paofu_scene") else putString("paofu_scene", next)
+            apply()
+        }
     }
 
     private val previewEmotions = listOf(
-        "happy", "laughing", "loving", "angry", "crying", "thinking",
-        "cool", "sleepy", "embarrassed", "delicious", "shocked", "sparkle"
+        "happy", "laughing", "funny", "loving", "embarrassed", "surprised",
+        "shocked", "thinking", "winking", "cool", "relaxed", "delicious",
+        "kissy", "confident", "sleepy", "silly", "confused", "sparkle",
+        "angry", "sad", "crying", "neutral"
     )
     private var previewIndex = 0
 
     fun previewNextEmotion() {
+        if (sceneFlow.value != null) {
+            sceneFlow.value = null
+            context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+                .edit().remove("paofu_scene").apply()
+        }
         display.setEmotion(previewEmotions[previewIndex % previewEmotions.size])
         previewIndex++
     }
 
     fun toggleDeskTheme() {
         val next = when (deskThemeNameFlow.value) {
+            "PAOFU_COZY" -> "CYBER_CYAN"
             "CYBER_CYAN" -> "WARM_CUTE"
             "WARM_CUTE" -> "NEON_SAKURA"
-            else -> "CYBER_CYAN"
+            else -> "PAOFU_COZY"
         }
         deskThemeNameFlow.value = next
         context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
