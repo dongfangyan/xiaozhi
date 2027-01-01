@@ -723,7 +723,7 @@ private fun DeskDockView(
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceEvenly
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // 顶部时钟（轻点本地报时） + 实时天气小卡片 + 倒计时胶囊
         Row(
@@ -786,6 +786,7 @@ private fun DeskDockView(
         var useIdleLoop by remember { mutableStateOf(false) }
         Box(
             modifier = Modifier
+                .weight(1f)
                 .widthIn(max = if (externalPack != null) 620.dp else 560.dp)
                 .fillMaxWidth()
                 .clickable {
@@ -841,7 +842,7 @@ private fun DeskDockView(
                             Text(
                                 text = emotionEmojiMap[emotion.lowercase()] ?: "😐",
                                 modifier = Modifier.scale(emojiScale),
-                                style = TextStyle(fontSize = 148.sp, lineHeight = 160.sp)
+                                style = TextStyle(fontSize = 120.sp, lineHeight = 132.sp)
                             )
                         }
                     }
