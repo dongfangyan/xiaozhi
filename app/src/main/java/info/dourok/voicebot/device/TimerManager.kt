@@ -1,7 +1,12 @@
 package info.dourok.voicebot.device
 
 import android.content.Context
+import android.media.Ringtone
 import android.media.RingtoneManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Log
 import info.dourok.voicebot.ui.SceneAutoDetector
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +37,9 @@ object TimerManager {
     private const val TAG = "TimerManager"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var job: Job? = null
+    private var alarmJob: Job? = null
+    private var alarmRingtone: Ringtone? = null
+    private var alarmVibrator: Vibrator? = null
 
     val timerFlow = MutableStateFlow<TimerState?>(null)
 
@@ -43,6 +51,7 @@ object TimerManager {
     ): String {
         val clamped = totalSeconds.coerceIn(5, 12 * 3600)
         job?.cancel()
+        stopAlarm()
 
         val inferredScene = scene?.lowercase()?.takeIf { it in SceneAutoDetector.VALID_SCENES }
             ?: when {
@@ -77,12 +86,11 @@ object TimerManager {
                     isFinished = left == 0
                 )
             }
-            playAlarmChime(appCtx)
             Log.i(TAG, "Timer finished: $label")
-            delay(30_000L)
-            if (timerFlow.value?.isFinished == true && timerFlow.value?.label == label) {
-                timerFlow.value = null
-            }
+            startAlarmLoop(appCtx)
+            // 响铃/震动最多 2 分钟后自动停，但到点卡片保留，等用户点「知道了」再清
+            delay(120_000L)
+            stopAlarm()
         }
 
         val min = clamped / 60
@@ -96,6 +104,7 @@ object TimerManager {
 
     fun cancel(): String {
         val prev = timerFlow.value
+        stopAlarm()
         job?.cancel()
         job = null
         timerFlow.value = null
@@ -103,6 +112,7 @@ object TimerManager {
     }
 
     fun dismiss() {
+        stopAlarm()
         job?.cancel()
         job = null
         timerFlow.value = null
@@ -114,12 +124,51 @@ object TimerManager {
         else "「${cur.label}」还剩 ${cur.formattedRemaining()}"
     }
 
-    private fun playAlarmChime(context: Context) {
+    /** 到点循环响铃+轻震动，dismiss/cancel/新定时时立刻停。无震动器/无权限设备 runCatching 兼容。 */
+    private fun startAlarmLoop(context: Context) {
+        stopAlarm()
         runCatching {
             val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val ringtone = RingtoneManager.getRingtone(context, uri)
-            ringtone?.play()
-        }.onFailure { Log.w(TAG, "Failed to play chime", it) }
+            alarmRingtone = RingtoneManager.getRingtone(context, uri)
+        }.onFailure { Log.w(TAG, "Failed to get ringtone", it) }
+        alarmVibrator = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+        }.getOrNull()
+        alarmJob = scope.launch {
+            while (true) {
+                runCatching {
+                    if (alarmRingtone?.isPlaying != true) alarmRingtone?.play()
+                }.onFailure { Log.w(TAG, "Failed to play alarm", it) }
+                runCatching {
+                    val vibrator = alarmVibrator
+                    if (vibrator != null && vibrator.hasVibrator()) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            vibrator.vibrate(
+                                VibrationEffect.createWaveform(longArrayOf(0, 350, 250, 350), -1)
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            vibrator.vibrate(longArrayOf(0, 350, 250, 350), -1)
+                        }
+                    }
+                }.onFailure { Log.w(TAG, "Vibrate skipped", it) }
+                delay(3_000L)
+            }
+        }
+    }
+
+    private fun stopAlarm() {
+        alarmJob?.cancel()
+        alarmJob = null
+        runCatching { alarmRingtone?.stop() }
+        alarmRingtone = null
+        runCatching { alarmVibrator?.cancel() }
+        alarmVibrator = null
     }
 }
