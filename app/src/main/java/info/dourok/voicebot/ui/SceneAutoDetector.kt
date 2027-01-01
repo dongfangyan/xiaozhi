@@ -23,7 +23,10 @@ data class WeatherSnapshot(
     val label: String,
     val tempC: String,
     val area: String,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val maxTempC: String = "",
+    val minTempC: String = "",
+    val humidity: String = ""
 )
 
 object SceneAutoDetector {
@@ -208,6 +211,9 @@ object SceneAutoDetector {
             put("tempC", snap.tempC)
             put("area", snap.area)
             put("updatedAtMs", snap.updatedAtMs)
+            put("maxTempC", snap.maxTempC)
+            put("minTempC", snap.minTempC)
+            put("humidity", snap.humidity)
         }
         context.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
             .edit().putString("cached_weather_json", json.toString()).apply()
@@ -223,7 +229,10 @@ object SceneAutoDetector {
                 label = obj.optString("label", "多云"),
                 tempC = obj.optString("tempC", ""),
                 area = obj.optString("area", ""),
-                updatedAtMs = obj.optLong("updatedAtMs", 0L)
+                updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                maxTempC = obj.optString("maxTempC", ""),
+                minTempC = obj.optString("minTempC", ""),
+                humidity = obj.optString("humidity", "")
             )
         }.getOrNull()
     }
@@ -252,6 +261,10 @@ object SceneAutoDetector {
                 val cur = root.optJSONArray("current_condition")?.optJSONObject(0) ?: return@runCatching null
                 val code = cur.optString("weatherCode").toIntOrNull() ?: 0
                 val tempC = cur.optString("temp_C", "")
+                val humidity = cur.optString("humidity", "")
+                val today = root.optJSONArray("weather")?.optJSONObject(0)
+                val maxTempC = today?.optString("maxtempC", "").orEmpty()
+                val minTempC = today?.optString("mintempC", "").orEmpty()
                 val descZh = cur.optJSONArray("lang_zh-cn")?.optJSONObject(0)?.optString("value").orEmpty().trim()
                 val descEn = cur.optJSONArray("weatherDesc")?.optJSONObject(0)?.optString("value").orEmpty().trim()
                 val rawArea = root.optJSONArray("nearest_area")
@@ -267,12 +280,15 @@ object SceneAutoDetector {
                 val isDay = hour in 7..17
                 val mappedScene = mapWeatherCodeToScene(code, descEn.ifBlank { descZh }, isDay)
                 val label = localizeWeatherLabel(code, descZh.ifBlank { descEn }, mappedScene)
-                Log.i(TAG, "Weather updated: area=$area code=$code temp=${tempC}C zh=$descZh en=$descEn -> label=$label scene=$mappedScene")
+                Log.i(TAG, "Weather updated: area=$area code=$code temp=${tempC}C hi=$maxTempC lo=$minTempC hum=${humidity}% zh=$descZh -> label=$label scene=$mappedScene")
                 WeatherSnapshot(
                     scene = mappedScene,
                     label = label,
                     tempC = tempC,
-                    area = area
+                    area = area,
+                    maxTempC = maxTempC,
+                    minTempC = minTempC,
+                    humidity = humidity
                 )
             } finally {
                 conn.disconnect()

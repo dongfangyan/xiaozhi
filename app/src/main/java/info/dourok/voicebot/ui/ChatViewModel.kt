@@ -114,6 +114,8 @@ class ChatViewMode @Inject constructor(
     private var weatherRefreshGeneration = 0
     val externalPacksFlow = MutableStateFlow<List<ExternalThemePack>>(emptyList())
     val offlineModeFlow = MutableStateFlow(false)
+    val isDisconnectedFlow = MutableStateFlow(false)
+    private var reconnectJob: Job? = null
 
     var encoder: OpusEncoder? = null
     var decoder: OpusDecoder? = null
@@ -310,9 +312,13 @@ class ChatViewMode @Inject constructor(
             val opened = protocol.openAudioChannel()
             if (!opened) {
                 Log.e(TAG, "Failed to open audio channel, switching to offline voice mode")
+                isDisconnectedFlow.value = true
                 startOfflineVoiceFallback()
+                scheduleAutoReconnect()
                 return@launch
             }
+            isDisconnectedFlow.value = false
+            reconnectJob?.cancel()
             offlineModeFlow.value = false
             OfflineVoiceRecognizer.stopListening()
 
@@ -380,12 +386,74 @@ class ChatViewMode @Inject constructor(
         }
     }
 
+    private fun scheduleAutoReconnect() {
+        if (reconnectJob?.isActive == true || protocol.isAudioChannelOpened()) return
+        reconnectJob = viewModelScope.launch {
+            val delays = listOf(3_000L, 6_000L, 12_000L, 30_000L)
+            var attempt = 0
+            while (!protocol.isAudioChannelOpened()) {
+                val waitMs = delays[attempt.coerceAtMost(delays.lastIndex)]
+                attempt++
+                delay(waitMs)
+                if (protocol.isAudioChannelOpened()) {
+                    isDisconnectedFlow.value = false
+                    break
+                }
+                if (deviceState == DeviceState.CONNECTING) continue
+                Log.i(TAG, "Auto-reconnect attempt #$attempt...")
+                val ok = protocol.openAudioChannel()
+                if (ok) {
+                    isDisconnectedFlow.value = false
+                    offlineModeFlow.value = false
+                    OfflineVoiceRecognizer.stopListening()
+                    startAudioPlayback()
+                    if (keepListening) {
+                        protocol.sendStartListening(ListeningMode.AUTO_STOP)
+                        deviceState = DeviceState.LISTENING
+                        statusHintFlow.value = "已自动重连，我在听"
+                    } else {
+                        deviceState = DeviceState.IDLE
+                        statusHintFlow.value = "已重新连接"
+                    }
+                    break
+                }
+            }
+        }
+    }
+
+    fun reconnectNow() {
+        reconnectJob?.cancel()
+        viewModelScope.launch {
+            deviceState = DeviceState.CONNECTING
+            isDisconnectedFlow.value = false
+            statusHintFlow.value = "正在重新连接..."
+            val ok = protocol.openAudioChannel()
+            if (ok) {
+                offlineModeFlow.value = false
+                OfflineVoiceRecognizer.stopListening()
+                keepListening = true
+                startAudioPlayback()
+                protocol.sendStartListening(ListeningMode.AUTO_STOP)
+                startAudioRecording()
+                deviceState = DeviceState.LISTENING
+                statusHintFlow.value = "已重新连接，我在听"
+            } else {
+                isDisconnectedFlow.value = true
+                startOfflineVoiceFallback()
+                statusHintFlow.value = "重连失败，点此重试（后台自动重连中）"
+                scheduleAutoReconnect()
+            }
+        }
+    }
+
     private fun observeProtocolEvents() {
         viewModelScope.launch {
             protocol.networkErrorFlow.collect { err ->
                 Log.w(TAG, "Network error: $err")
-                statusHintFlow.value = "网络异常: $err"
+                statusHintFlow.value = "网络异常，点此重连（自动重连中）"
                 deviceState = DeviceState.IDLE
+                isDisconnectedFlow.value = true
+                scheduleAutoReconnect()
             }
         }
 
@@ -393,7 +461,12 @@ class ChatViewMode @Inject constructor(
             protocol.audioChannelStateFlow.collect { state ->
                 if (state == AudioState.CLOSED) {
                     deviceState = DeviceState.IDLE
-                    statusHintFlow.value = "已断开连接，点击按钮重新对话"
+                    statusHintFlow.value = "已断开连接，点此重连"
+                    isDisconnectedFlow.value = true
+                    scheduleAutoReconnect()
+                } else if (state == AudioState.OPENED) {
+                    isDisconnectedFlow.value = false
+                    reconnectJob?.cancel()
                 }
             }
         }
@@ -438,6 +511,11 @@ class ChatViewMode @Inject constructor(
                                     Log.i(TAG, "<< $text")
                                     schedule {
                                         display.setChatMessage("assistant", text)
+                                        // 服务器未下发或仍停留在 neutral/thinking 时，按回复语气补一个自然表情
+                                        val cur = display.emotionFlow.value.lowercase()
+                                        if (cur == "neutral" || cur == "thinking") {
+                                            inferEmotionFromText(text)?.let { display.setEmotion(it) }
+                                        }
                                     }
                                 }
                             }
@@ -449,7 +527,10 @@ class ChatViewMode @Inject constructor(
                         if (text.isNotEmpty()) {
                             Log.i(TAG, ">> $text")
                             schedule {
+                                emotionPreviewActiveFlow.value = false
                                 display.setChatMessage("user", text)
+                                // 用户刚说完话：立刻切到“思考”或问题对应的自然表情，增强互动感
+                                display.setEmotion(inferUserEmotion(text))
                             }
                         }
                     }
@@ -458,6 +539,7 @@ class ChatViewMode @Inject constructor(
                         val emotion = json.optString("emotion")
                         if (emotion.isNotEmpty()) {
                             schedule {
+                                emotionPreviewActiveFlow.value = false
                                 display.setEmotion(emotion)
                             }
                         }
@@ -480,6 +562,36 @@ class ChatViewMode @Inject constructor(
                     }
                 }
             }
+        }
+    }
+
+    private fun inferUserEmotion(text: String): String {
+        val t = text.trim()
+        return when {
+            listOf("为什么", "怎么", "什么意思", "啥意思", "真的吗", "确定吗", "不明白", "不懂", "奇怪", "？", "?").any { it in t } -> "confused"
+            listOf("难过", "伤心", "哭", "惨", "倒霉", "累了", "不开心").any { it in t } -> "sad"
+            listOf("哈哈", "开心", "高兴", "太好了", "棒", "厉害").any { it in t } -> "happy"
+            listOf("晚安", "困", "睡").any { it in t } -> "sleepy"
+            else -> "thinking"
+        }
+    }
+
+    private fun inferEmotionFromText(text: String): String? {
+        val t = text.trim()
+        return when {
+            listOf("哈哈", "嘿嘿", "笑死", "好笑").any { it in t } -> "laughing"
+            listOf("开心", "高兴", "太棒", "真棒", "太好", "恭喜", "欢迎", "厉害").any { it in t } -> "happy"
+            listOf("爱你", "喜欢你", "抱抱", "摸摸", "乖", "贴心").any { it in t } -> "loving"
+            listOf("抱歉", "对不起", "不好意思", "遗憾", "难过", "伤心", "心疼", "别哭").any { it in t } -> "sad"
+            listOf("哇", "天啊", "竟然", "居然", "没想到", "惊讶", "真的吗").any { it in t } -> "surprised"
+            listOf("疑惑", "不太确定", "不太清楚", "为什么", "难道", "可能吧").any { it in t } -> "confused"
+            listOf("生气", "可恶", "哼", "讨厌", "气死").any { it in t } -> "angry"
+            listOf("晚安", "好梦", "早点睡", "休息吧", "困").any { it in t } -> "sleepy"
+            listOf("害羞", "脸红", "哪里哪里").any { it in t } -> "embarrassed"
+            listOf("好吃", "美味", "香喷喷", "饿").any { it in t } -> "delicious"
+            listOf("眨眼", "悄悄", "秘密", "嘻嘻").any { it in t } -> "winking"
+            listOf("没问题", "放心", "交给我", "包在我身上").any { it in t } -> "confident"
+            else -> null
         }
     }
 
@@ -510,7 +622,9 @@ class ChatViewMode @Inject constructor(
                 OfflineVoiceRecognizer.stopListening()
                 startAudioPlayback()
             }
+            emotionPreviewActiveFlow.value = false
             display.setChatMessage("user", trimmed)
+            display.setEmotion(inferUserEmotion(trimmed))
             statusHintFlow.value = "思考中..."
             protocol.sendUserText(trimmed)
         }

@@ -205,6 +205,7 @@ fun ChatScreen(
     val mcpOverrideScene by SceneAutoDetector.mcpOverrideSceneFlow.collectAsState()
     val deskThemeName by viewModel.deskThemeNameFlow.collectAsState()
     val emotionPreviewActive by viewModel.emotionPreviewActiveFlow.collectAsState()
+    val isDisconnected by viewModel.isDisconnectedFlow.collectAsState()
     val playbackState by LocalMusicPlayer.stateFlow.collectAsState()
 
     val activeExternalPack = remember(faceMode, externalPacks) {
@@ -271,13 +272,36 @@ fun ChatScreen(
         }
     }
 
+    // 对话过程中若服务器下发具体情绪（疑惑/思考/开心/伤心等），临时优先展示情绪图；
+    // 回到待机约 8 秒无新对话后再恢复自动场景（手动「换表情」预览时不会自动收回）
+    var liveEmotionHold by remember { mutableStateOf(false) }
+    LaunchedEffect(emotion, deviceState, emotionPreviewActive) {
+        val emo = emotion.lowercase()
+        if (emo != "neutral" && !emotionPreviewActive) {
+            liveEmotionHold = true
+            if (deviceState == DeviceState.IDLE || deviceState == DeviceState.FATAL_ERROR) {
+                delay(8_000L)
+                liveEmotionHold = false
+            }
+        } else {
+            liveEmotionHold = false
+        }
+    }
+
     // 智能场景优先级：
-    //   语音/MCP指令 > 本地/系统音乐播放(非说话时) > 对话识别场景 > 手动选择 > 节日 > 天气(雨雪/晴) > 夜晚
+    //   对话活跃情绪(非neutral) > 语音/MCP指令 > 本地/系统音乐播放(非说话时) > 对话识别场景 > 手动选择 > 节日 > 天气(雨雪/晴) > 夜晚
     val anyMusicPlaying = playbackState.isPlaying || isSystemMusicActive
+    val isLiveChatEmotion = emotion.lowercase() != "neutral" && (
+        deviceState == DeviceState.SPEAKING ||
+            deviceState == DeviceState.LISTENING ||
+            deviceState == DeviceState.CONNECTING ||
+            deviceState == DeviceState.STARTING ||
+            liveEmotionHold
+        )
     val resolvedSceneInfo: AutoSceneInfo? = remember(
         selectedScene, mcpOverrideScene, anyMusicPlaying, playbackState.isPlaying,
         deviceState, textSceneInfo, festivalInfo, weatherSnap, timeSceneInfo,
-        isWebpCharacter, activeExternalPack, emotionPreviewActive
+        isWebpCharacter, activeExternalPack, emotionPreviewActive, isLiveChatEmotion
     ) {
         fun allowed(s: String?): Boolean {
             if (s == null) return false
@@ -285,6 +309,7 @@ fun ChatScreen(
         }
         when {
             !isWebpCharacter -> null
+            isLiveChatEmotion && (deviceState == DeviceState.SPEAKING || deviceState == DeviceState.LISTENING) -> null
             mcpOverrideScene != null && allowed(mcpOverrideScene!!.scene) -> mcpOverrideScene
             anyMusicPlaying && deviceState != DeviceState.SPEAKING && allowed("music") -> {
                 AutoSceneInfo("music", if (playbackState.isPlaying) "播放中" else "听歌")
@@ -292,6 +317,7 @@ fun ChatScreen(
             textSceneInfo != null && allowed(textSceneInfo!!.scene) -> textSceneInfo
             selectedScene != null && allowed(selectedScene) -> AutoSceneInfo(selectedScene, "手动")
             emotionPreviewActive -> null
+            isLiveChatEmotion -> null
             festivalInfo != null && allowed(festivalInfo!!.scene) -> festivalInfo
             weatherSnap?.scene != null && allowed(weatherSnap!!.scene) -> AutoSceneInfo(
                 weatherSnap!!.scene,
@@ -345,6 +371,9 @@ fun ChatScreen(
             dateText = dateFmt.format(now)
             festivalInfo = SceneAutoDetector.detectFestivalScene()
             timeSceneInfo = SceneAutoDetector.detectTimeScene()
+            if (weatherSnap != null && (weatherSnap!!.maxTempC.isBlank() || weatherSnap!!.humidity.isBlank())) {
+                viewModel.refreshWeatherNow()
+            }
             delay(15000)
         }
     }
@@ -417,7 +446,9 @@ fun ChatScreen(
                     onOpenMusic = onOpenMusic,
                     onTapWeather = { showMore = false; showWeather = true },
                     onTapClock = { viewModel.announceTimeLocally() },
-                    onTapEmoji = { viewModel.toggleChatState() }
+                    onTapEmoji = { viewModel.toggleChatState() },
+                    isDisconnected = isDisconnected,
+                    onTapReconnect = { viewModel.reconnectNow() }
                 )
             } else {
                 Column(
@@ -1041,6 +1072,8 @@ private fun DeskDockView(
     onOpenMusic: () -> Unit = {},
     onTapWeather: () -> Unit = {},
     onTapClock: () -> Unit = {},
+    isDisconnected: Boolean = false,
+    onTapReconnect: () -> Unit = {},
     onTapEmoji: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "emoji_pulse")
@@ -1100,55 +1133,112 @@ private fun DeskDockView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // 顶部时钟（轻点本地报时） + 实时天气小卡片 + 倒计时胶囊
+        // 顶部时钟（轻点本地报时） + 方案 A 放大毛玻璃天气卡片 + 倒计时胶囊
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(22.dp)
         ) {
-            Text(
-                text = clockText,
-                modifier = Modifier.clickable(onClick = onTapClock),
-                fontSize = 48.sp,
-                fontWeight = FontWeight.Light,
-                color = deskTheme.textPrimary
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier.clickable(onClick = onTapClock)
+            ) {
+                Text(
+                    text = clockText,
+                    fontSize = 58.sp,
+                    fontWeight = FontWeight.Light,
+                    color = deskTheme.textPrimary
+                )
                 Text(
                     text = dateText,
                     style = MaterialTheme.typography.titleMedium,
                     color = deskTheme.textSecondary
                 )
-                // 天气胶囊：可点击打开右侧天气定位条；无数据时也显示入口，手动定位随时可触发
-                run {
-                    val wEmoji = when (weatherSnap?.scene) {
-                        "snow" -> "❄️"
-                        "rain" -> "🌧️"
-                        "sunny" -> "☀️"
-                        else -> "☁️"
-                    }
-                    val capsuleText = if (weatherSnap != null) {
-                        val zhLabel = SceneAutoDetector.localizeWeatherLabel(0, weatherSnap.label, weatherSnap.scene)
-                        val zhArea = SceneAutoDetector.localizeAreaName(weatherSnap.area)
-                        "$wEmoji ${if (weatherSnap.tempC.isNotBlank()) "${weatherSnap.tempC}°C · " else ""}$zhLabel${if (zhArea.isNotBlank()) " · $zhArea" else ""} ›"
-                    } else {
-                        "🌤 天气定位 ›"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = deskTheme.surface.copy(alpha = 0.72f),
-                        modifier = Modifier
-                            .border(
-                                width = 1.dp,
-                                color = deskTheme.textSecondary.copy(alpha = 0.18f),
-                                shape = RoundedCornerShape(50)
-                            )
-                            .clickable(onClick = onTapWeather)
+            }
+            // 方案 A 大号天气卡片：实时温度 + 最高/最低温 + 湿度 + 城市定位
+            val wEmoji = when (weatherSnap?.scene) {
+                "snow" -> "❄️"
+                "rain" -> "🌧️"
+                "sunny" -> "☀️"
+                else -> "☁️"
+            }
+            val zhLabel = weatherSnap?.let { SceneAutoDetector.localizeWeatherLabel(0, it.label, it.scene) } ?: ""
+            val zhArea = weatherSnap?.let { SceneAutoDetector.localizeAreaName(it.area) } ?: ""
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = deskTheme.surface.copy(alpha = 0.78f),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .border(
+                        width = 1.dp,
+                        color = deskTheme.textSecondary.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(24.dp)
+                    )
+                    .clickable(onClick = onTapWeather)
+            ) {
+                if (weatherSnap != null) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        Text(text = wEmoji, fontSize = 36.sp)
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (weatherSnap.tempC.isNotBlank()) "${weatherSnap.tempC}°" else "--°",
+                                    fontSize = 32.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = deskTheme.textPrimary
+                                )
+                                Text(
+                                    text = zhLabel,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = deskTheme.textPrimary,
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                )
+                                if (zhArea.isNotBlank()) {
+                                    Text(
+                                        text = "📍$zhArea ›",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = deskTheme.textSecondary,
+                                        modifier = Modifier.padding(bottom = 5.dp)
+                                    )
+                                }
+                            }
+                            val rangeText = if (weatherSnap.maxTempC.isNotBlank() && weatherSnap.minTempC.isNotBlank()) {
+                                "↑${weatherSnap.maxTempC}° / ↓${weatherSnap.minTempC}°"
+                            } else ""
+                            val humidityText = if (weatherSnap.humidity.isNotBlank()) "💧${weatherSnap.humidity}%" else ""
+                            val detailText = listOf(rangeText, humidityText).filter { it.isNotBlank() }.joinToString("  ·  ")
+                            if (detailText.isNotBlank()) {
+                                Text(
+                                    text = detailText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = deskTheme.textSecondary
+                                )
+                            } else {
+                                Text(
+                                    text = "点击刷新最高/最低温与湿度 ›",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = deskTheme.textSecondary
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(text = "🌤", fontSize = 28.sp)
                         Text(
-                            text = capsuleText,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = deskTheme.eyeColor
+                            text = "点击设置天气定位 ›",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = deskTheme.textPrimary
                         )
                     }
                 }
@@ -1254,13 +1344,20 @@ private fun DeskDockView(
         val displayStatus = petHint ?: statusHint
         Surface(
             shape = RoundedCornerShape(50),
-            color = deskTheme.surface.copy(alpha = 0.45f)
+            color = if (isDisconnected && petHint == null) deskTheme.accent.copy(alpha = 0.24f) else deskTheme.surface.copy(alpha = 0.45f),
+            modifier = if (isDisconnected && petHint == null) {
+                Modifier
+                    .border(1.dp, deskTheme.accent.copy(alpha = 0.65f), RoundedCornerShape(50))
+                    .clickable(onClick = onTapReconnect)
+            } else {
+                Modifier
+            }
         ) {
             Text(
-                text = "$displayStatus · $tagLabel",
+                text = if (isDisconnected && petHint == null) "🔄 $displayStatus" else "$displayStatus · $tagLabel",
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.labelMedium,
-                color = deskTheme.textSecondary
+                color = if (isDisconnected && petHint == null) deskTheme.textPrimary else deskTheme.textSecondary
             )
         }
 

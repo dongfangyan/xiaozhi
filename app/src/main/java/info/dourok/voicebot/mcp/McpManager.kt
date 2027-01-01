@@ -189,20 +189,20 @@ class McpManager(private val context: Context) {
             })
             put(JSONObject().apply {
                 put("name", "self.music.list")
-                put("description", "扫描并列出三星 P601 平板本地音乐、夸克下载目录以及已同步的夸克云盘 MP3 歌曲。")
+                put("description", "【优先使用】扫描并列出三星 P601 平板外置 SD 卡音乐库（已存有 100+ 首 MP3/WAV 高品质本地歌曲）、内置音乐、夸克下载及已同步云盘歌曲。用户问“有什么歌/本地有哪些歌”或找歌时必须先调用本工具查询。")
                 put("inputSchema", JSONObject().apply {
                     put("type", "object")
                     put("properties", JSONObject().apply {
                         put("keyword", JSONObject().apply {
                             put("type", "string")
-                            put("description", "可选搜索关键词，例如：儿歌、小星星、周杰伦")
+                            put("description", "可选搜索关键词，例如：凤凰传奇、牵手、儿歌、周杰伦")
                         })
                     })
                 })
             })
             put(JSONObject().apply {
                 put("name", "self.music.play")
-                put("description", "在三星 P601 平板上播放本地音乐、夸克下载歌曲或已同步的夸克云盘 MP3，支持按歌名/歌手模糊匹配或说「随机」。")
+                put("description", "【优先使用】在三星 P601 平板上播放外置 SD 卡本地曲库（100+ 首 MP3/WAV 高品质歌曲）、内置音乐或夸克云盘歌曲。只要用户说“放歌/听歌/播放XX/来首XX/随便放一首”，务必先调用本工具去平板 SD 卡曲库查找并播放，不要直接说没歌或默认跳过本地曲库！支持歌名/歌手模糊匹配，或传 '随机'。")
                 put("inputSchema", JSONObject().apply {
                     put("type", "object")
                     put("properties", JSONObject().apply {

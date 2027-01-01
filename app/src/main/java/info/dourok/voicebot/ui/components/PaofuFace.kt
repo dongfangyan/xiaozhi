@@ -104,15 +104,18 @@ fun PaofuFace(
     )
 
     var pokeActive by remember { mutableStateOf(false) }
-    LaunchedEffect(petPulseKey) {
-        if (petPulseKey > 0) {
+    var lastMediaPath by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(petPulseKey, externalFile.absolutePath) {
+        val pathChanged = lastMediaPath != null && lastMediaPath != externalFile.absolutePath
+        lastMediaPath = externalFile.absolutePath
+        if (petPulseKey > 0 || pathChanged) {
             pokeActive = true
-            delay(180)
+            delay(160)
             pokeActive = false
         }
     }
     val pokeScale by animateFloatAsState(
-        targetValue = if (pokeActive) 1.08f else 1f,
+        targetValue = if (pokeActive) 1.07f else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium

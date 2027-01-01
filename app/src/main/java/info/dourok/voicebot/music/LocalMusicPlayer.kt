@@ -85,6 +85,24 @@ object LocalMusicPlayer {
         scanDirRecursive(File("/sdcard/Music"), "本地音乐", 0, 3, result, seenPaths)
         scanDirRecursive(File("/sdcard/Download"), "下载目录", 0, 3, result, seenPaths)
 
+        // 4.5 外置 SD 卡音乐目录（自动遍历 /storage/<卷ID>/，确保未入 MediaStore 的 MP3/WAV 也能立即找到）
+        runCatching {
+            val storageRoot = File("/storage")
+            storageRoot.listFiles()?.forEach { vol ->
+                if (!vol.isDirectory) return@forEach
+                val n = vol.name.lowercase(Locale.getDefault())
+                if (n == "emulated" || n == "self" || n.startsWith(".")) return@forEach
+                listOf("Music", "Download", "Downloads", "Quark/Download", "夸克下载").forEach { sub ->
+                    val dir = File(vol, sub)
+                    if (dir.exists() && dir.isDirectory) {
+                        scanDirRecursive(dir, "SD卡音乐", 0, 3, result, seenPaths)
+                    }
+                }
+            }
+        }.onFailure {
+            Log.w(TAG, "External SD scan failed: ${it.message}")
+        }
+
         // 5. MediaStore 补充扫描（按路径去重）
         runCatching {
             val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
@@ -345,12 +363,24 @@ object LocalMusicPlayer {
         if (list.isEmpty()) {
             return Result.failure(IllegalStateException("曲库为空。请把 MP3 放入平板 /sdcard/Music、夸克下载目录，或在「音乐」页配置夸克云盘 Cookie 同步曲库。"))
         }
-        val q = query.trim().lowercase(Locale.getDefault())
-        val target = if (q.isEmpty() || q.contains("随机") || q.contains("随便") || q.contains("来一首")) {
-            list.random()
+        val rawQuery = query.trim().replace(Regex("[《》\"'“”‘’]"), "")
+            .replace(Regex("^(播放|放一首|放首|来一首|来首|听一首|听首|我想听|给我放|帮我放|放歌|听歌|放点)"), "")
+            .trim()
+        val q = rawQuery.lowercase(Locale.getDefault())
+        val compactQ = q.replace(Regex("[\\s\\-_.()（）]"), "")
+        val target = if (q.isEmpty() || q.contains("随机") || q.contains("随便") || q.contains("来一首") || q.contains("一首歌") || q.contains("歌")) {
+            if (q.length <= 4 && (q.isEmpty() || q.contains("随机") || q.contains("随便") || q.contains("歌"))) {
+                list.random()
+            } else {
+                list.firstOrNull { it.title.equals(rawQuery, ignoreCase = true) }
+                    ?: list.firstOrNull { it.title.lowercase(Locale.getDefault()).contains(q) }
+                    ?: list.firstOrNull { it.title.lowercase(Locale.getDefault()).replace(Regex("[\\s\\-_.()（）]"), "").contains(compactQ) }
+                    ?: list.firstOrNull { it.artist.lowercase(Locale.getDefault()).contains(q) || it.pathOrUrl.lowercase(Locale.getDefault()).contains(q) }
+            }
         } else {
-            list.firstOrNull { it.title.equals(query.trim(), ignoreCase = true) }
+            list.firstOrNull { it.title.equals(rawQuery, ignoreCase = true) }
                 ?: list.firstOrNull { it.title.lowercase(Locale.getDefault()).contains(q) }
+                ?: list.firstOrNull { it.title.lowercase(Locale.getDefault()).replace(Regex("[\\s\\-_.()（）]"), "").contains(compactQ) }
                 ?: list.firstOrNull { it.artist.lowercase(Locale.getDefault()).contains(q) || it.pathOrUrl.lowercase(Locale.getDefault()).contains(q) }
         }
         if (target == null) {

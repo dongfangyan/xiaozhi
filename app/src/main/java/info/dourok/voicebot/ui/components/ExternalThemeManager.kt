@@ -31,16 +31,19 @@ data class ExternalThemePack(
             sceneFiles[scene.lowercase()]?.let { return it }
         }
         val emo = emotion.lowercase()
+        // 非 neutral 的具体情绪（疑惑/思考/开心/伤心/惊讶等）优先于通用的 speaking/listening 动画
+        if (emo != "neutral") {
+            emotionFiles[emo]?.let { return it }
+        }
         if (deviceState == DeviceState.SPEAKING) {
             emotionFiles["speaking"]?.let { return it }
         }
-        if (deviceState == DeviceState.LISTENING && emo == "neutral") {
+        if (deviceState == DeviceState.LISTENING) {
             emotionFiles["listening"]?.let { return it }
         }
-        if (useLoop && loopFile != null && emo == "neutral") {
+        if (useLoop && loopFile != null) {
             return loopFile
         }
-        emotionFiles[emo]?.let { return it }
         return emotionFiles["neutral"]
             ?: emotionFiles["happy"]
             ?: fallbackFile
