@@ -235,9 +235,9 @@ object SceneAutoDetector {
         runCatching {
             val encodedCity = if (city.isNotBlank()) URLEncoder.encode(city.trim(), "UTF-8") else ""
             val urlStr = if (encodedCity.isNotEmpty()) {
-                "https://wttr.in/$encodedCity?format=j1"
+                "https://wttr.in/$encodedCity?format=j1&lang=zh-cn"
             } else {
-                "https://wttr.in/?format=j1"
+                "https://wttr.in/?format=j1&lang=zh-cn"
             }
             val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
@@ -252,24 +252,22 @@ object SceneAutoDetector {
                 val cur = root.optJSONArray("current_condition")?.optJSONObject(0) ?: return@runCatching null
                 val code = cur.optString("weatherCode").toIntOrNull() ?: 0
                 val tempC = cur.optString("temp_C", "")
-                val desc = cur.optJSONArray("weatherDesc")?.optJSONObject(0)?.optString("value").orEmpty()
-                val area = root.optJSONArray("nearest_area")
+                val descZh = cur.optJSONArray("lang_zh-cn")?.optJSONObject(0)?.optString("value").orEmpty().trim()
+                val descEn = cur.optJSONArray("weatherDesc")?.optJSONObject(0)?.optString("value").orEmpty().trim()
+                val rawArea = root.optJSONArray("nearest_area")
                     ?.optJSONObject(0)
                     ?.optJSONArray("areaName")
                     ?.optJSONObject(0)
                     ?.optString("value")
                     .orEmpty()
+                    .trim()
+                val area = localizeAreaName(rawArea)
 
                 val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
                 val isDay = hour in 7..17
-                val mappedScene = mapWeatherCodeToScene(code, desc, isDay)
-                val label = when (mappedScene) {
-                    "snow" -> "下雪"
-                    "rain" -> "下雨"
-                    "sunny" -> "晴天"
-                    else -> desc.ifBlank { "多云" }
-                }
-                Log.i(TAG, "Weather updated: area=$area code=$code temp=${tempC}C desc=$desc -> scene=$mappedScene")
+                val mappedScene = mapWeatherCodeToScene(code, descEn.ifBlank { descZh }, isDay)
+                val label = localizeWeatherLabel(code, descZh.ifBlank { descEn }, mappedScene)
+                Log.i(TAG, "Weather updated: area=$area code=$code temp=${tempC}C zh=$descZh en=$descEn -> label=$label scene=$mappedScene")
                 WeatherSnapshot(
                     scene = mappedScene,
                     label = label,
@@ -282,6 +280,62 @@ object SceneAutoDetector {
         }.onFailure {
             Log.w(TAG, "Weather fetch skipped: ${it.message}")
         }.getOrNull()
+    }
+
+    fun localizeWeatherLabel(code: Int, raw: String, mappedScene: String? = null): String {
+        val text = raw.trim()
+        // 若本身已包含中文且不是乱码，直接用
+        if (text.any { it in '\u4e00'..'\u9fff' }) return text
+        val d = text.lowercase()
+        return when {
+            code == 113 || "sunny" in d -> "晴天"
+            "clear" in d -> "晴朗"
+            code == 116 || "partly cloudy" in d -> "局部多云"
+            code == 119 || "cloudy" in d -> "多云"
+            code == 122 || "overcast" in d -> "阴天"
+            code == 143 || code == 149 || "mist" in d || "haze" in d || "smoky" in d || "smoke" in d -> "雾霾"
+            code == 248 || code == 260 || "fog" in d -> "大雾"
+            code in setOf(176, 263, 266, 293, 296, 353) || "light rain" in d || "drizzle" in d -> "小雨"
+            code in setOf(299, 302, 356) || "moderate rain" in d -> "中雨"
+            code in setOf(305, 308, 359) || "heavy rain" in d -> "大雨"
+            code in setOf(200, 386, 389) || "thunder" in d -> "雷阵雨"
+            code in setOf(317, 320, 362, 365) || "sleet" in d -> "雨夹雪"
+            code in setOf(323, 326, 368) || "light snow" in d -> "小雪"
+            code in setOf(329, 332, 371) || "moderate snow" in d -> "中雪"
+            code in setOf(227, 230, 335, 338) || "heavy snow" in d || "blizzard" in d -> "大雪"
+            mappedScene == "snow" -> "下雪"
+            mappedScene == "rain" -> "下雨"
+            mappedScene == "sunny" -> "晴天"
+            else -> "多云"
+        }
+    }
+
+    fun localizeAreaName(raw: String): String {
+        val t = raw.trim()
+        if (t.isEmpty()) return ""
+        if (t.any { it in '\u4e00'..'\u9fff' }) return t
+        val map = mapOf(
+            "yutai" to "鱼台",
+            "jining" to "济宁",
+            "jinan" to "济南",
+            "qingdao" to "青岛",
+            "beijing" to "北京",
+            "shanghai" to "上海",
+            "guangzhou" to "广州",
+            "shenzhen" to "深圳",
+            "hangzhou" to "杭州",
+            "nanjing" to "南京",
+            "suzhou" to "苏州",
+            "wuhan" to "武汉",
+            "chengdu" to "成都",
+            "xian" to "西安",
+            "hefei" to "合肥",
+            "zhengzhou" to "郑州",
+            "tianjin" to "天津",
+            "chongqing" to "重庆",
+            "tokyo" to "东京"
+        )
+        return map[t.lowercase()] ?: ""
     }
 
     private fun mapWeatherCodeToScene(code: Int, desc: String, isDay: Boolean): String? {

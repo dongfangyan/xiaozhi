@@ -812,12 +812,14 @@ private fun DeskDockView(
                         "sunny" -> "☀️"
                         else -> "☁️"
                     }
+                    val zhLabel = SceneAutoDetector.localizeWeatherLabel(0, weatherSnap.label, weatherSnap.scene)
+                    val zhArea = SceneAutoDetector.localizeAreaName(weatherSnap.area)
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = deskTheme.surface.copy(alpha = 0.72f)
                     ) {
                         Text(
-                            text = "$wEmoji ${if (weatherSnap.tempC.isNotBlank()) "${weatherSnap.tempC}°C · " else ""}${weatherSnap.label}${if (weatherSnap.area.isNotBlank()) " · ${weatherSnap.area}" else ""}",
+                            text = "$wEmoji ${if (weatherSnap.tempC.isNotBlank()) "${weatherSnap.tempC}°C · " else ""}$zhLabel${if (zhArea.isNotBlank()) " · $zhArea" else ""}",
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
                             style = MaterialTheme.typography.labelLarge,
                             color = deskTheme.eyeColor

@@ -48,20 +48,22 @@ class XiaozhiWidgetProvider : AppWidgetProvider() {
         private fun updateOne(context: Context, mgr: AppWidgetManager, widgetId: Int) {
             val views = RemoteViews(context.packageName, R.layout.widget_xiaozhi)
             val weather = SceneAutoDetector.loadCachedWeather(context)
-            val weatherText = if (weather != null) {
+            if (weather != null) {
                 val emoji = when (weather.scene) {
                     "snow" -> "❄️"
                     "rain" -> "🌧️"
                     "sunny" -> "☀️"
                     else -> "☁️"
                 }
-                val tempPart = if (weather.tempC.isNotBlank()) "${weather.tempC}°C · " else ""
-                val areaPart = if (weather.area.isNotBlank()) " · ${weather.area}" else ""
-                "$emoji $tempPart${weather.label}$areaPart"
+                val zhLabel = SceneAutoDetector.localizeWeatherLabel(0, weather.label, weather.scene)
+                val zhArea = SceneAutoDetector.localizeAreaName(weather.area)
+                val chipText = if (zhArea.isNotBlank()) "$emoji $zhArea·$zhLabel" else "$emoji $zhLabel"
+                views.setTextViewText(R.id.widget_weather, chipText)
+                views.setTextViewText(R.id.widget_temp, if (weather.tempC.isNotBlank()) "${weather.tempC}°" else "--°")
             } else {
-                "🌤 点此唤醒小智同步天气"
+                views.setTextViewText(R.id.widget_weather, "🌤 同步中")
+                views.setTextViewText(R.id.widget_temp, "--°")
             }
-            views.setTextViewText(R.id.widget_weather, weatherText)
 
             val isPlaying = LocalMusicPlayer.stateFlow.value.isPlaying
             views.setTextViewText(R.id.widget_btn_music, if (isPlaying) "⏸ 暂停" else "♪ 放歌")

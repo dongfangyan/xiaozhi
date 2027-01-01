@@ -4,28 +4,61 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
-    android:gravity="center_vertical"
+    android:gravity="center_horizontal"
     android:orientation="vertical"
-    android:paddingLeft="18dp"
+    android:paddingLeft="16dp"
     android:paddingTop="14dp"
-    android:paddingRight="18dp"
+    android:paddingRight="16dp"
     android:paddingBottom="14dp">
 
-    <!-- 顶部：实时时钟 + 日期 + 天气胶囊 -->
+    <!-- 顶部徽标 + 中文天气胶囊 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
-        <TextClock
-            android:id="@+id/widget_clock"
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="小智AI"
+            android:textColor="#D9E0BFAE"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_weather"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:format12Hour="HH:mm"
-            android:format24Hour="HH:mm"
+            android:background="@drawable/widget_chip_bg"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingLeft="10dp"
+            android:paddingTop="3dp"
+            android:paddingRight="10dp"
+            android:paddingBottom="3dp"
+            android:text="☁ 雾霾"
+            android:textColor="#FFFFF0DE"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 中间主视觉：超大温度 + 实时时钟 & 日期 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_temp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="--°"
             android:textColor="#FFFFF6EC"
-            android:textSize="34sp"
+            android:textSize="44sp"
             android:textStyle="bold" />
 
         <LinearLayout
@@ -33,55 +66,52 @@
             android:layout_height="wrap_content"
             android:layout_marginLeft="12dp"
             android:layout_weight="1"
+            android:gravity="right"
             android:orientation="vertical">
+
+            <TextClock
+                android:id="@+id/widget_clock"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:format12Hour="HH:mm"
+                android:format24Hour="HH:mm"
+                android:textColor="#FFFFEBD2"
+                android:textSize="26sp"
+                android:textStyle="bold" />
 
             <TextClock
                 android:id="@+id/widget_date"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:format12Hour="M月d日 EEEE"
-                android:format24Hour="M月d日 EEEE"
+                android:format12Hour="M月d日 E"
+                android:format24Hour="M月d日 E"
                 android:textColor="#CCE0BFAE"
-                android:textSize="13sp" />
-
-            <TextView
-                android:id="@+id/widget_weather"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="🌤 点此唤醒小智同步天气"
-                android:textColor="#FFFFEBD2"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
 
-    <!-- 底部：一键唤醒小智 + 放歌 + 识字 + 遥控 -->
+    <!-- 底部 2×2 正方形快捷功能宫格 -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:gravity="center_vertical"
         android:orientation="horizontal">
 
         <TextView
             android:id="@+id/widget_btn_wake"
             android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_weight="1.5"
+            android:layout_height="40dp"
+            android:layout_weight="1"
             android:background="@drawable/widget_btn_accent"
             android:gravity="center"
-            android:text="🎙 唤醒小智"
+            android:text="🎙 唤醒"
             android:textColor="#FFFFF8F2"
-            android:textSize="14sp"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_btn_music"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="40dp"
             android:layout_marginLeft="8dp"
             android:layout_weight="1"
             android:background="@drawable/widget_btn_surface"
@@ -89,12 +119,18 @@
             android:text="♪ 放歌"
             android:textColor="#FFFFF6EC"
             android:textSize="13sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
 
         <TextView
             android:id="@+id/widget_btn_literacy"
             android:layout_width="0dp"
-            android:layout_height="38dp"
-            android:layout_marginLeft="8dp"
+            android:layout_height="40dp"
             android:layout_weight="1"
             android:background="@drawable/widget_btn_surface"
             android:gravity="center"
@@ -105,7 +141,7 @@
         <TextView
             android:id="@+id/widget_btn_ir"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="40dp"
             android:layout_marginLeft="8dp"
             android:layout_weight="1"
             android:background="@drawable/widget_btn_surface"
