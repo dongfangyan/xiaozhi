@@ -98,6 +98,17 @@ class ChatViewMode @Inject constructor(
         }
     )
     val weatherFlow = MutableStateFlow<WeatherSnapshot?>(SceneAutoDetector.loadCachedWeather(context))
+    /** 手动定位城市：空字符串 = 按 IP 自动定位 */
+    val weatherCityFlow = MutableStateFlow(
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .getString("weather_city", "")?.trim() ?: ""
+    )
+    val weatherRefreshingFlow = MutableStateFlow(false)
+    val weatherErrorFlow = MutableStateFlow<String?>(null)
+    val weatherUpdatedAtFlow = MutableStateFlow(weatherFlow.value?.updatedAtMs ?: 0L)
+    val weatherRecentCitiesFlow = MutableStateFlow(loadRecentWeatherCities())
+    private var weatherRefreshJob: Job? = null
+    private var weatherRefreshGeneration = 0
     val externalPacksFlow = MutableStateFlow<List<ExternalThemePack>>(emptyList())
     val offlineModeFlow = MutableStateFlow(false)
 
@@ -130,16 +141,99 @@ class ChatViewMode @Inject constructor(
         }
     }
 
+    private fun loadRecentWeatherCities(): List<String> =
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .getString("weather_recent_cities", "")
+            ?.split("\n")
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?.take(5)
+            ?: emptyList()
+
+    private fun rememberRecentWeatherCity(city: String) {
+        val updated = (listOf(city) + weatherRecentCitiesFlow.value.filterNot {
+            it.equals(city, ignoreCase = true)
+        }).take(5)
+        weatherRecentCitiesFlow.value = updated
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .edit().putString("weather_recent_cities", updated.joinToString("\n")).apply()
+    }
+
+    /** 手动定位到指定城市：写偏好并立即刷新；空输入等同自动定位 */
+    fun setWeatherCity(city: String) {
+        val target = city.trim()
+        if (target.isEmpty()) {
+            clearWeatherCity()
+            return
+        }
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .edit().putString("weather_city", target).apply()
+        weatherCityFlow.value = target
+        refreshWeatherNow(recordRecentOnSuccess = true)
+    }
+
+    /** 回到 IP 自动定位并立即刷新 */
+    fun clearWeatherCity() {
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .edit().putString("weather_city", "").apply()
+        weatherCityFlow.value = ""
+        refreshWeatherNow()
+    }
+
+    /** 立即按当前定位（手动城市或自动）刷新一次天气 */
+    fun refreshWeatherNow(recordRecentOnSuccess: Boolean = false) {
+        weatherRefreshJob?.cancel()
+        val generation = ++weatherRefreshGeneration
+        val city = weatherCityFlow.value
+        weatherRefreshJob = viewModelScope.launch {
+            refreshWeatherOnce(city, generation, recordRecentOnSuccess)
+        }
+    }
+
+    private suspend fun refreshWeatherOnce(
+        city: String,
+        generation: Int,
+        recordRecentOnSuccess: Boolean = false
+    ) {
+        weatherRefreshingFlow.value = true
+        weatherErrorFlow.value = null
+        try {
+            val snap = SceneAutoDetector.fetchWeather(city)
+            // 已被更新的请求取代时丢弃旧结果，避免慢请求覆盖新城市
+            if (generation != weatherRefreshGeneration) return
+            if (snap != null) {
+                weatherFlow.value = snap
+                weatherUpdatedAtFlow.value = snap.updatedAtMs
+                SceneAutoDetector.saveCachedWeather(context, snap)
+                XiaozhiWidgetProvider.refreshAll(context)
+                if (recordRecentOnSuccess && city.isNotBlank()) {
+                    rememberRecentWeatherCity(city)
+                }
+            } else {
+                weatherErrorFlow.value = if (weatherFlow.value != null) {
+                    "刷新失败，已保留上次天气"
+                } else {
+                    "天气刷新失败，请检查网络后重试"
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } finally {
+            if (generation == weatherRefreshGeneration) {
+                weatherRefreshingFlow.value = false
+            }
+        }
+    }
+
     private fun startWeatherRefreshLoop() {
         viewModelScope.launch {
             while (true) {
-                val city = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-                    .getString("weather_city", "") ?: ""
-                val snap = SceneAutoDetector.fetchWeather(city)
-                if (snap != null) {
-                    weatherFlow.value = snap
-                    SceneAutoDetector.saveCachedWeather(context, snap)
-                    XiaozhiWidgetProvider.refreshAll(context)
+                // 与手动刷新共用同一条链路：更新 weatherFlow（场景背景随之切换）、
+                // 写缓存并刷新桌面小组件；手动刷新进行中则跳过本轮，避免竞态
+                if (!weatherRefreshingFlow.value) {
+                    val generation = ++weatherRefreshGeneration
+                    refreshWeatherOnce(weatherCityFlow.value, generation)
                 }
                 delay(30L * 60L * 1000L) // 每 30 分钟静默刷新一次
             }

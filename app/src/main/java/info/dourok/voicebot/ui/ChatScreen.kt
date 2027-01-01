@@ -26,6 +26,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,12 +54,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Stop
@@ -81,12 +86,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -190,6 +197,11 @@ fun ChatScreen(
     val externalPacks by viewModel.externalPacksFlow.collectAsState()
     val selectedScene by viewModel.sceneFlow.collectAsState()
     val weatherSnap by viewModel.weatherFlow.collectAsState()
+    val weatherCity by viewModel.weatherCityFlow.collectAsState()
+    val weatherRefreshing by viewModel.weatherRefreshingFlow.collectAsState()
+    val weatherError by viewModel.weatherErrorFlow.collectAsState()
+    val weatherUpdatedAt by viewModel.weatherUpdatedAtFlow.collectAsState()
+    val weatherRecentCities by viewModel.weatherRecentCitiesFlow.collectAsState()
     val mcpOverrideScene by SceneAutoDetector.mcpOverrideSceneFlow.collectAsState()
     val deskThemeName by viewModel.deskThemeNameFlow.collectAsState()
     val playbackState by LocalMusicPlayer.stateFlow.collectAsState()
@@ -336,17 +348,18 @@ fun ChatScreen(
     }
 
     var showMore by remember { mutableStateOf(false) }
+    var showWeather by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(deskTheme.bgTop, deskTheme.bgBottom)))
-            // 更多侧边条打开时，点条外空白处关闭；表情区/Dock 等可点击子元素优先响应，不被挡住
+            // 侧边条（更多/天气）打开时，点条外空白处关闭；表情区/Dock 等可点击子元素优先响应，不被挡住
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                enabled = showMore
-            ) { showMore = false }
+                enabled = showMore || showWeather
+            ) { showMore = false; showWeather = false }
     ) {
         if (deskMode && (isWebpCharacter || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.MUSI_MIST || deskTheme == DeskTheme.BLACK_GOLD)) {
             PaofuBackdrop(
@@ -362,7 +375,7 @@ fun ChatScreen(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // 顶部：只留时钟/日期/天气 + 更多/设置
+            // 顶部：只留时钟/日期/天气 + 设置（更多已移到底部 Dock，避免与设置误触）
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -375,15 +388,27 @@ fun ChatScreen(
                         val zhArea = SceneAutoDetector.localizeAreaName(it.area)
                         " · $zhLabel${if (it.tempC.isNotBlank()) " ${it.tempC}°C" else ""}${if (zhArea.isNotBlank()) " · $zhArea" else ""}"
                     } ?: ""
-                    Text(text = "$dateText$weatherText", style = MaterialTheme.typography.bodyMedium, color = deskTheme.textSecondary)
+                    Text(
+                        text = "$dateText${weatherText.ifEmpty { " · 天气定位" }} ›",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = deskTheme.textSecondary,
+                        modifier = Modifier.clickable { showMore = false; showWeather = true }
+                    )
                 }
-                Row {
-                    IconButton(onClick = { showMore = !showMore }) {
-                        Icon(Icons.Default.MoreHoriz, contentDescription = "更多", tint = deskTheme.textSecondary)
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "设置", tint = deskTheme.textSecondary)
-                    }
+                // 设置单独放右上角，加大点击区，与其他按钮拉开距离防误触
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .size(56.dp)
+                        .background(deskTheme.surface.copy(alpha = 0.55f), CircleShape)
+                        .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.18f), CircleShape)
+                ) {
+                    Icon(
+                        Icons.Default.Settings,
+                        contentDescription = "设置",
+                        tint = deskTheme.textPrimary,
+                        modifier = Modifier.size(30.dp)
+                    )
                 }
             }
 
@@ -407,6 +432,7 @@ fun ChatScreen(
                     nowPlayingTitle = playbackState.currentTrack?.title,
                     isMusicPlaying = playbackState.isPlaying,
                     onOpenMusic = onOpenMusic,
+                    onTapWeather = { showMore = false; showWeather = true },
                     onTapClock = { viewModel.announceTimeLocally() },
                     onTapEmoji = { viewModel.toggleChatState() }
                 )
@@ -489,7 +515,7 @@ fun ChatScreen(
                 }
             }
 
-            // 底部毛玻璃 Dock：说话/音乐/识字/遥控/主题/输入
+            // 底部毛玻璃 Dock：说话/音乐/识字/遥控/主题/输入 | 更多
             val btnLabel = when (deviceState) {
                 DeviceState.LISTENING -> "暂停"
                 DeviceState.SPEAKING -> "打断"
@@ -504,7 +530,7 @@ fun ChatScreen(
             Surface(
                 shape = RoundedCornerShape(36.dp),
                 color = deskTheme.surface.copy(alpha = 0.72f),
-                modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().padding(vertical = 8.dp)
+                modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth().padding(vertical = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -529,6 +555,31 @@ fun ChatScreen(
                     DockItem(Icons.Default.SettingsRemote, "遥控", deskTheme, false) { onOpenIrRemote() }
                     DockItem(Icons.Default.Palette, "主题", deskTheme, false) { viewModel.toggleDeskTheme() }
                     DockItem(Icons.Default.Keyboard, "输入", deskTheme, showTextInput) { showTextInput = !showTextInput }
+                    // 竖分隔线：把「更多」和常用功能隔开
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(40.dp)
+                            .background(deskTheme.textSecondary.copy(alpha = 0.28f))
+                    )
+                    // 更多：accent 圆底 ···，点开右侧 240dp 毛玻璃条
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(
+                            onClick = { showWeather = false; showMore = !showMore },
+                            modifier = Modifier.size(48.dp).background(
+                                deskTheme.accent.copy(alpha = if (showMore) 1f else 0.85f),
+                                CircleShape
+                            )
+                        ) {
+                            Icon(
+                                Icons.Default.MoreHoriz,
+                                contentDescription = "更多",
+                                tint = if (deskTheme == DeskTheme.SAKURA_FRESH || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.NEON_SAKURA) Color.White else Color(0xFF1A1A20),
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                        Text("更多", fontSize = 12.sp, color = if (showMore) deskTheme.accent else deskTheme.textSecondary)
+                    }
                 }
             }
         }
@@ -610,6 +661,28 @@ fun ChatScreen(
             }
         }
 
+        // 天气定位：右侧滑入毛玻璃条（与更多条同风格），不全挡表情区与 Dock
+        AnimatedVisibility(
+            visible = showWeather,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+        ) {
+            WeatherSidePanel(
+                deskTheme = deskTheme,
+                weatherSnap = weatherSnap,
+                weatherCity = weatherCity,
+                refreshing = weatherRefreshing,
+                error = weatherError,
+                updatedAtMs = weatherUpdatedAt,
+                recentCities = weatherRecentCities,
+                onClose = { showWeather = false },
+                onSetCity = { viewModel.setWeatherCity(it) },
+                onAutoLocate = { viewModel.clearWeatherCity() },
+                onRefresh = { viewModel.refreshWeatherNow() }
+            )
+        }
+
         if (showLiteracy) {
             LiteracyOverlay(onClose = { LiteracyState.openFlow.value = false })
         }
@@ -646,6 +719,324 @@ private fun MoreRow(title: String, value: String, deskTheme: DeskTheme, onClick:
 }
 
 @Composable
+private fun WeatherSidePanel(
+    deskTheme: DeskTheme,
+    weatherSnap: WeatherSnapshot?,
+    weatherCity: String,
+    refreshing: Boolean,
+    error: String?,
+    updatedAtMs: Long,
+    recentCities: List<String>,
+    onClose: () -> Unit,
+    onSetCity: (String) -> Unit,
+    onAutoLocate: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    var cityInput by remember(weatherCity) { mutableStateOf(weatherCity) }
+    val accentContent =
+        if (deskTheme == DeskTheme.SAKURA_FRESH || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.NEON_SAKURA) {
+            Color.White
+        } else {
+            Color(0xFF1A1A20)
+        }
+    val wEmoji = when (weatherSnap?.scene) {
+        "snow" -> "❄️"
+        "rain" -> "🌧️"
+        "sunny" -> "☀️"
+        else -> "☁️"
+    }
+    val zhLabel = weatherSnap?.let {
+        SceneAutoDetector.localizeWeatherLabel(0, it.label, it.scene)
+    } ?: "暂无天气"
+    val snapArea = weatherSnap?.let { SceneAutoDetector.localizeAreaName(it.area) }.orEmpty()
+    val displayCity = when {
+        weatherCity.isNotBlank() -> weatherCity
+        snapArea.isNotBlank() -> snapArea
+        else -> "自动定位"
+    }
+    val updatedText = remember(updatedAtMs) {
+        if (updatedAtMs > 0L) {
+            "更新于 " + SimpleDateFormat("M月d日 HH:mm", Locale.CHINESE).format(Date(updatedAtMs))
+        } else {
+            "尚未更新"
+        }
+    }
+    fun submitCity() {
+        val target = cityInput.trim()
+        if (target.isNotEmpty() && !refreshing) onSetCity(target)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(36.dp),
+        color = deskTheme.surface.copy(alpha = 0.86f),
+        shadowElevation = 18.dp,
+        modifier = Modifier
+            .padding(end = 16.dp, top = 16.dp, bottom = 16.dp)
+            .width(300.dp)
+            .fillMaxHeight()
+            .border(
+                width = 1.dp,
+                color = deskTheme.textSecondary.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(36.dp)
+            )
+            // 吞掉条内点击，避免冒泡到根布局把面板关掉
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("天气定位", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "关闭天气定位", tint = deskTheme.textSecondary)
+                }
+            }
+
+            // 当前天气大字
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(wEmoji, fontSize = 34.sp)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = if (weatherSnap?.tempC.isNullOrBlank()) "--°" else "${weatherSnap!!.tempC}°",
+                        fontSize = 44.sp,
+                        fontWeight = FontWeight.Light,
+                        color = deskTheme.textPrimary
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(zhLabel, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = deskTheme.textPrimary)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        Icons.Default.LocationOn,
+                        contentDescription = null,
+                        tint = deskTheme.accent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(displayCity, fontSize = 15.sp, color = deskTheme.textPrimary)
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = deskTheme.accent.copy(alpha = 0.18f)
+                    ) {
+                        Text(
+                            text = if (weatherCity.isNotBlank()) "手动" else "自动",
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                            fontSize = 12.sp,
+                            color = deskTheme.accent
+                        )
+                    }
+                }
+                Text(updatedText, fontSize = 13.sp, color = deskTheme.textSecondary)
+                if (error != null) {
+                    Text(error, fontSize = 13.sp, color = Color(0xFFD9534F))
+                }
+            }
+
+            // 城市输入 + 定位
+            OutlinedTextField(
+                value = cityInput,
+                onValueChange = { cityInput = it },
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !refreshing,
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                placeholder = {
+                    Text("输入城市，如 天津 / Tianjin", color = deskTheme.textSecondary.copy(alpha = 0.7f))
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submitCity() }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = deskTheme.textPrimary,
+                    unfocusedTextColor = deskTheme.textPrimary,
+                    disabledTextColor = deskTheme.textSecondary,
+                    focusedContainerColor = deskTheme.surface.copy(alpha = 0.55f),
+                    unfocusedContainerColor = deskTheme.surface.copy(alpha = 0.55f),
+                    disabledContainerColor = deskTheme.surface.copy(alpha = 0.35f),
+                    focusedBorderColor = deskTheme.accent,
+                    unfocusedBorderColor = deskTheme.textSecondary.copy(alpha = 0.35f),
+                    cursorColor = deskTheme.accent
+                )
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = deskTheme.accent,
+                    modifier = Modifier
+                        .weight(1f)
+                        .alpha(if (cityInput.isBlank() || refreshing) 0.45f else 1f)
+                        .clickable(enabled = cityInput.isNotBlank() && !refreshing) { submitCity() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (refreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = accentContent
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(
+                            if (refreshing) "定位中…" else "定位到此",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentContent
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = deskTheme.surface.copy(alpha = 0.5f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .alpha(if (refreshing) 0.45f else 1f)
+                        .border(
+                            width = 1.dp,
+                            color = deskTheme.textSecondary.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(50)
+                        )
+                        .clickable(enabled = !refreshing) { onAutoLocate() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.MyLocation,
+                            contentDescription = null,
+                            tint = deskTheme.textPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("自动定位", fontSize = 15.sp, color = deskTheme.textPrimary)
+                    }
+                }
+            }
+
+            // 最近城市
+            if (recentCities.isNotEmpty()) {
+                Text("最近城市", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = deskTheme.textSecondary)
+                recentCities.chunked(2).forEach { rowCities ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowCities.forEach { city ->
+                            val selected = city.equals(weatherCity, ignoreCase = true)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (selected) {
+                                    deskTheme.accent.copy(alpha = 0.22f)
+                                } else {
+                                    deskTheme.surface.copy(alpha = 0.5f)
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .alpha(if (refreshing) 0.45f else 1f)
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) {
+                                            deskTheme.accent.copy(alpha = 0.6f)
+                                        } else {
+                                            deskTheme.textSecondary.copy(alpha = 0.25f)
+                                        },
+                                        shape = RoundedCornerShape(50)
+                                    )
+                                    .clickable(enabled = !refreshing) { onSetCity(city) }
+                            ) {
+                                Text(
+                                    text = city,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    fontSize = 14.sp,
+                                    color = if (selected) deskTheme.accent else deskTheme.textPrimary,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (rowCities.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // 立即刷新
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = deskTheme.surface.copy(alpha = 0.5f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (refreshing) 0.45f else 1f)
+                    .border(
+                        width = 1.dp,
+                        color = deskTheme.textSecondary.copy(alpha = 0.25f),
+                        shape = RoundedCornerShape(50)
+                    )
+                    .clickable(enabled = !refreshing) { onRefresh() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 11.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (refreshing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = deskTheme.accent
+                        )
+                    } else {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = null,
+                            tint = deskTheme.textPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (refreshing) "刷新中…" else "立即刷新",
+                        fontSize = 15.sp,
+                        color = deskTheme.textPrimary
+                    )
+                }
+            }
+            Text(
+                "换城市后场景背景与桌面小组件会同步更新；自动定位按当前网络位置。",
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = deskTheme.textSecondary.copy(alpha = 0.8f)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
 private fun DeskDockView(
     modifier: Modifier = Modifier,
     deskTheme: DeskTheme,
@@ -665,6 +1056,7 @@ private fun DeskDockView(
     nowPlayingTitle: String? = null,
     isMusicPlaying: Boolean = false,
     onOpenMusic: () -> Unit = {},
+    onTapWeather: () -> Unit = {},
     onTapClock: () -> Unit = {},
     onTapEmoji: () -> Unit
 ) {
@@ -743,22 +1135,35 @@ private fun DeskDockView(
                     style = MaterialTheme.typography.titleMedium,
                     color = deskTheme.textSecondary
                 )
-                if (weatherSnap != null) {
-                    val wEmoji = when (weatherSnap.scene) {
+                // 天气胶囊：可点击打开右侧天气定位条；无数据时也显示入口，手动定位随时可触发
+                run {
+                    val wEmoji = when (weatherSnap?.scene) {
                         "snow" -> "❄️"
                         "rain" -> "🌧️"
                         "sunny" -> "☀️"
                         else -> "☁️"
                     }
-                    val zhLabel = SceneAutoDetector.localizeWeatherLabel(0, weatherSnap.label, weatherSnap.scene)
-                    val zhArea = SceneAutoDetector.localizeAreaName(weatherSnap.area)
+                    val capsuleText = if (weatherSnap != null) {
+                        val zhLabel = SceneAutoDetector.localizeWeatherLabel(0, weatherSnap.label, weatherSnap.scene)
+                        val zhArea = SceneAutoDetector.localizeAreaName(weatherSnap.area)
+                        "$wEmoji ${if (weatherSnap.tempC.isNotBlank()) "${weatherSnap.tempC}°C · " else ""}$zhLabel${if (zhArea.isNotBlank()) " · $zhArea" else ""} ›"
+                    } else {
+                        "🌤 天气定位 ›"
+                    }
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = deskTheme.surface.copy(alpha = 0.72f)
+                        color = deskTheme.surface.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .border(
+                                width = 1.dp,
+                                color = deskTheme.textSecondary.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(50)
+                            )
+                            .clickable(onClick = onTapWeather)
                     ) {
                         Text(
-                            text = "$wEmoji ${if (weatherSnap.tempC.isNotBlank()) "${weatherSnap.tempC}°C · " else ""}$zhLabel${if (zhArea.isNotBlank()) " · $zhArea" else ""}",
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                            text = capsuleText,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                             style = MaterialTheme.typography.labelLarge,
                             color = deskTheme.eyeColor
                         )
