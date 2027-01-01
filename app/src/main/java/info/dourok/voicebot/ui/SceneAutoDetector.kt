@@ -14,7 +14,8 @@ import java.util.Calendar
 
 data class AutoSceneInfo(
     val scene: String?,
-    val reason: String? = null
+    val reason: String? = null,
+    val holdMs: Long = 5 * 60_000L
 )
 
 data class WeatherSnapshot(
@@ -109,24 +110,122 @@ object SceneAutoDetector {
     }
 
     /**
-     * 从对话文本中智能识别临时氛围场景（仅在自动模式下短暂生效）
+     * 判断文本是否明确要求退出手动/临时场景并恢复自动
+     */
+    fun isResetToAutoCommand(text: String): Boolean {
+        val t = text.lowercase()
+        return listOf(
+            "恢复自动", "自动场景", "取消场景", "退出场景", "关闭场景",
+            "回到默认", "恢复默认", "默认场景", "不要场景", "别显示场景"
+        ).any { it in t }
+    }
+
+    /**
+     * 从对话文本中智能识别场景意图（支持全部 12 种场景，覆盖口语化表达）
+     * 返回 null 表示无明显场景意图
      */
     fun detectSceneFromText(text: String): AutoSceneInfo? {
-        val t = text.lowercase()
+        val t = text.lowercase().trim()
+        if (t.isEmpty()) return null
+        // 避免“没听清”之类无关回复误触发
+        if (listOf("没听清", "再说一遍", "没有听懂", "听不懂").any { it in t }) return null
+
         return when {
-            listOf("生日快乐", "过生日", "生日蛋糕").any { it in t } -> AutoSceneInfo("birthday", "生日")
-            listOf("新年快乐", "元旦快乐", "春节快乐", "除夕快乐", "过年好", "恭喜发财").any { it in t } -> AutoSceneInfo("newyear", "新年")
-            listOf("下雪了", "正在下雪", "飘雪", "堆雪人", "暴雪", "小雪", "大雪").any { it in t } -> AutoSceneInfo("snow", "下雪")
-            listOf("下雨了", "正在下雨", "阵雨", "暴雨", "雷阵雨", "毛毛雨", "带伞").any { it in t } -> AutoSceneInfo("rain", "下雨")
-            listOf("大晴天", "晴空万里", "阳光明媚", "出太阳了").any { it in t } -> AutoSceneInfo("sunny", "晴天")
-            listOf("做饭", "炒菜", "煮面", "火锅", "烧饭").any { it in t } -> AutoSceneInfo("cooking", "做饭")
-            listOf("跑步", "锻炼", "健身", "做运动", "瑜伽").any { it in t } -> AutoSceneInfo("sport", "运动")
-            listOf("旅游", "旅行", "去度假", "坐飞机", "坐高铁").any { it in t } -> AutoSceneInfo("travel", "旅行")
-            listOf("写作业", "去学习", "刷题", "复习", "看书").any { it in t } -> AutoSceneInfo("study", "学习")
-            listOf("上班了", "去办公", "加班", "开会").any { it in t } -> AutoSceneInfo("office", "办公")
-            listOf("晚安", "快睡觉", "去睡觉", "做个好梦").any { it in t } -> AutoSceneInfo("night", "晚安")
+            // 音乐 / 听歌（活动场景，保持 15 分钟）
+            listOf(
+                "听歌", "放歌", "放首歌", "放一首", "来首歌", "来一首", "播放音乐", "听音乐",
+                "唱歌", "唱首歌", "唱一首", "音乐时间", "开始播放", "正在播放", "切歌", "下一首",
+                "点歌", "儿歌", "这首歌", "想听"
+            ).any { it in t } -> AutoSceneInfo("music", "听歌", holdMs = 15 * 60_000L)
+
+            // 生日
+            listOf(
+                "生日快乐", "过生日", "生日蛋糕", "吹蜡烛", "今天我生日", "生日派对", "祝你生日"
+            ).any { it in t } -> AutoSceneInfo("birthday", "生日", holdMs = 10 * 60_000L)
+
+            // 新年 / 节日
+            listOf(
+                "新年快乐", "元旦快乐", "春节快乐", "除夕快乐", "过年好", "恭喜发财",
+                "红包", "放烟花", "贴春联", "元宵快乐", "国庆快乐", "新年"
+            ).any { it in t } -> AutoSceneInfo("newyear", "新年", holdMs = 10 * 60_000L)
+
+            // 下雪
+            listOf(
+                "下雪", "飘雪", "雪花", "堆雪人", "暴雪", "小雪", "大雪", "雪景"
+            ).any { it in t } -> AutoSceneInfo("snow", "下雪", holdMs = 6 * 60_000L)
+
+            // 下雨
+            listOf(
+                "下雨", "阵雨", "暴雨", "雷阵雨", "毛毛雨", "小雨", "大雨", "带伞", "打伞", "雨天"
+            ).any { it in t } -> AutoSceneInfo("rain", "下雨", holdMs = 6 * 60_000L)
+
+            // 晴天
+            listOf(
+                "大晴天", "晴空万里", "阳光明媚", "出太阳", "天气真好", "好天气", "晴天"
+            ).any { it in t } -> AutoSceneInfo("sunny", "晴天", holdMs = 6 * 60_000L)
+
+            // 做饭 / 吃饭
+            listOf(
+                "做饭", "炒菜", "煮面", "做菜", "烧饭", "火锅", "进厨房", "去厨房", "煮饭", "煲汤", "烤肉"
+            ).any { it in t } -> AutoSceneInfo("cooking", "做饭", holdMs = 15 * 60_000L)
+
+            // 运动
+            listOf(
+                "跑步", "锻炼", "健身", "做运动", "去运动", "瑜伽", "哑铃", "跳绳", "骑车", "打球"
+            ).any { it in t } -> AutoSceneInfo("sport", "运动", holdMs = 15 * 60_000L)
+
+            // 旅行 / 出游
+            listOf(
+                "旅游", "旅行", "去度假", "出门玩", "出去玩", "坐飞机", "坐高铁", "自驾游", "景点", "出差"
+            ).any { it in t } -> AutoSceneInfo("travel", "旅行", holdMs = 15 * 60_000L)
+
+            // 学习
+            listOf(
+                "学习", "写作业", "刷题", "复习", "看书", "背书", "上课", "写论文", "考试", "读书"
+            ).any { it in t } -> AutoSceneInfo("study", "学习", holdMs = 15 * 60_000L)
+
+            // 办公 / 工作
+            listOf(
+                "上班", "办公", "加班", "开会", "写代码", "写报告", "工作", "打卡", "摸鱼"
+            ).any { it in t } -> AutoSceneInfo("office", "办公", holdMs = 15 * 60_000L)
+
+            // 夜晚 / 睡觉
+            listOf(
+                "晚安", "睡觉", "困了", "去睡", "做个好梦", "好梦", "早点睡", "熬夜", "失眠"
+            ).any { it in t } -> AutoSceneInfo("night", "晚安", holdMs = 30 * 60_000L)
+
             else -> null
         }
+    }
+
+    /**
+     * 读取/保存最近一次天气缓存（断网重启依然能显示）
+     */
+    fun saveCachedWeather(context: android.content.Context, snap: WeatherSnapshot) {
+        val json = JSONObject().apply {
+            put("scene", snap.scene ?: "")
+            put("label", snap.label)
+            put("tempC", snap.tempC)
+            put("area", snap.area)
+            put("updatedAtMs", snap.updatedAtMs)
+        }
+        context.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit().putString("cached_weather_json", json.toString()).apply()
+    }
+
+    fun loadCachedWeather(context: android.content.Context): WeatherSnapshot? {
+        val raw = context.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+            .getString("cached_weather_json", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            WeatherSnapshot(
+                scene = obj.optString("scene").takeIf { it.isNotBlank() },
+                label = obj.optString("label", "多云"),
+                tempC = obj.optString("tempC", ""),
+                area = obj.optString("area", ""),
+                updatedAtMs = obj.optLong("updatedAtMs", 0L)
+            )
+        }.getOrNull()
     }
 
     /**

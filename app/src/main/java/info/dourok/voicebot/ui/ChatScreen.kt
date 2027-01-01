@@ -1,7 +1,9 @@
 package info.dourok.voicebot.ui
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.net.Uri
 import android.view.WindowManager
 import android.widget.Toast
@@ -40,7 +42,9 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Palette
@@ -84,6 +88,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import info.dourok.voicebot.device.DevicePowerController
+import info.dourok.voicebot.device.TimerManager
+import info.dourok.voicebot.device.TimerState
 import info.dourok.voicebot.music.LocalMusicPlayer
 import info.dourok.voicebot.ui.components.DeskTheme
 import info.dourok.voicebot.ui.components.ExternalThemePack
@@ -191,25 +198,68 @@ fun ChatScreen(
     }
     val isWebpCharacter = activeExternalPack != null
 
-    // 自动检测节日与时间（每分钟随时钟刷新）
+    val context = LocalContext.current
+
+    // 自动检测节日与时间（每 15s 刷新）
     var festivalInfo by remember { mutableStateOf(SceneAutoDetector.detectFestivalScene()) }
     var timeSceneInfo by remember { mutableStateOf(SceneAutoDetector.detectTimeScene()) }
     var textSceneInfo by remember { mutableStateOf<AutoSceneInfo?>(null) }
 
-    LaunchedEffect(lastUserText, lastAssistantText) {
-        val detected = SceneAutoDetector.detectSceneFromText(lastAssistantText)
-            ?: SceneAutoDetector.detectSceneFromText(lastUserText)
+    // 实时监听系统音乐播放（支持本地 MP3、B站、网易云、QQ音乐、抖音等任意音源；排除小智自己说话时的 TTS）
+    var isSystemMusicActive by remember { mutableStateOf(false) }
+    LaunchedEffect(deviceState) {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        var activeStreak = 0
+        var quietStreak = 0
+        while (true) {
+            val playing = (am?.isMusicActive == true) && deviceState != DeviceState.SPEAKING
+            if (playing) {
+                activeStreak++
+                quietStreak = 0
+                if (activeStreak >= 2) isSystemMusicActive = true
+            } else {
+                quietStreak++
+                activeStreak = 0
+                if (quietStreak >= 3) isSystemMusicActive = false
+            }
+            delay(1000L)
+        }
+    }
+
+    // 当小智通过 MCP 主动调用 self.scene.set 时，自动解除之前可能遗留的手动锁定
+    LaunchedEffect(mcpOverrideScene) {
+        if (mcpOverrideScene != null && selectedScene != null) {
+            viewModel.setScene(null)
+        }
+    }
+
+    // 每次收到新消息（含重复短语）智能识别场景意图：用户说的话优先，其次小智回复
+    val latestMsgCount = messages.size
+    LaunchedEffect(latestMsgCount) {
+        val lastMsg = messages.lastOrNull() ?: return@LaunchedEffect
+        val text = lastMsg.message
+        if (SceneAutoDetector.isResetToAutoCommand(text)) {
+            textSceneInfo = null
+            SceneAutoDetector.setMcpScene(null)
+            if (selectedScene != null) viewModel.setScene(null)
+            return@LaunchedEffect
+        }
+        val detected = SceneAutoDetector.detectSceneFromText(text)
         if (detected != null) {
+            // 对话里明确说到活动/听歌/场景时，解除旧的手动锁定立刻响应
+            if (selectedScene != null) viewModel.setScene(null)
             textSceneInfo = detected
-            delay(120_000L) // 对话触发的场景保持 2 分钟后回到自动规则
+            delay(detected.holdMs)
             if (textSceneInfo == detected) textSceneInfo = null
         }
     }
 
-    // 场景优先级：手动锁定 > 语音/MCP > 音乐播放(待机) > 对话关键词 > 节日 > 天气(雨雪/晴) > 夜晚
+    // 智能场景优先级：
+    //   语音/MCP指令 > 本地/系统音乐播放(非说话时) > 对话识别场景 > 手动选择 > 节日 > 天气(雨雪/晴) > 夜晚
+    val anyMusicPlaying = playbackState.isPlaying || isSystemMusicActive
     val resolvedSceneInfo: AutoSceneInfo? = remember(
-        selectedScene, mcpOverrideScene, playbackState.isPlaying,
-        deviceState, emotion, textSceneInfo, festivalInfo, weatherSnap, timeSceneInfo,
+        selectedScene, mcpOverrideScene, anyMusicPlaying, playbackState.isPlaying,
+        deviceState, textSceneInfo, festivalInfo, weatherSnap, timeSceneInfo,
         isWebpCharacter, activeExternalPack
     ) {
         fun allowed(s: String?): Boolean {
@@ -218,14 +268,12 @@ fun ChatScreen(
         }
         when {
             !isWebpCharacter -> null
-            selectedScene != null && allowed(selectedScene) -> AutoSceneInfo(selectedScene, "手动")
             mcpOverrideScene != null && allowed(mcpOverrideScene!!.scene) -> mcpOverrideScene
-            playbackState.isPlaying &&
-                deviceState != DeviceState.SPEAKING &&
-                deviceState != DeviceState.LISTENING &&
-                emotion.lowercase() == "neutral" &&
-                allowed("music") -> AutoSceneInfo("music", "播放")
+            anyMusicPlaying && deviceState != DeviceState.SPEAKING && allowed("music") -> {
+                AutoSceneInfo("music", if (playbackState.isPlaying) "播放中" else "听歌")
+            }
             textSceneInfo != null && allowed(textSceneInfo!!.scene) -> textSceneInfo
+            selectedScene != null && allowed(selectedScene) -> AutoSceneInfo(selectedScene, "手动")
             festivalInfo != null && allowed(festivalInfo!!.scene) -> festivalInfo
             weatherSnap?.scene != null && allowed(weatherSnap!!.scene) -> AutoSceneInfo(
                 weatherSnap!!.scene,
@@ -244,16 +292,27 @@ fun ChatScreen(
     var showTextInput by remember { mutableStateOf(false) }
     var inputText by remember { mutableStateOf("") }
 
-    val context = LocalContext.current
     val activity = context as? Activity
-    DisposableEffect(activity, keepScreenOn) {
-        if (keepScreenOn) {
-            activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    val isScreenSleeping by DevicePowerController.screenSleepFlow.collectAsState()
+    val brightnessOverride by DevicePowerController.brightnessOverrideFlow.collectAsState()
+    val timerState by TimerManager.timerFlow.collectAsState()
+    val showLiteracy by LiteracyState.openFlow.collectAsState()
+
+    DisposableEffect(activity, keepScreenOn, isScreenSleeping, brightnessOverride) {
+        val window = activity?.window
+        if (keepScreenOn && !isScreenSleeping) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.attributes = window?.attributes?.apply {
+                screenBrightness = brightnessOverride ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
         } else {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (isScreenSleeping) {
+                window?.attributes = window?.attributes?.apply { screenBrightness = 0.01f }
+            }
         }
         onDispose {
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -399,6 +458,20 @@ fun ChatScreen(
                         }
                     )
                     FilterChip(
+                        selected = showLiteracy,
+                        onClick = { LiteracyState.openFlow.value = true },
+                        colors = chipColors,
+                        border = null,
+                        label = { Text("识字") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.MenuBook,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    )
+                    FilterChip(
                         selected = playbackState.isPlaying,
                         onClick = onOpenMusic,
                         colors = chipColors,
@@ -481,6 +554,8 @@ fun ChatScreen(
                     sceneReason = resolvedSceneInfo?.reason,
                     clockText = clockText,
                     dateText = dateText,
+                    weatherSnap = weatherSnap,
+                    timerState = timerState,
                     emotion = emotion,
                     deviceState = deviceState,
                     statusHint = statusHint,
@@ -489,6 +564,7 @@ fun ChatScreen(
                     nowPlayingTitle = playbackState.currentTrack?.title,
                     isMusicPlaying = playbackState.isPlaying,
                     onOpenMusic = onOpenMusic,
+                    onTapClock = { viewModel.announceTimeLocally() },
                     onTapEmoji = { viewModel.toggleChatState() }
                 )
             } else {
@@ -624,6 +700,10 @@ fun ChatScreen(
                 }
             }
         }
+
+        if (showLiteracy) {
+            LiteracyOverlay(onClose = { LiteracyState.openFlow.value = false })
+        }
     }
 }
 
@@ -637,6 +717,8 @@ private fun DeskDockView(
     sceneReason: String? = null,
     clockText: String,
     dateText: String,
+    weatherSnap: WeatherSnapshot? = null,
+    timerState: TimerState? = null,
     emotion: String,
     deviceState: DeviceState,
     statusHint: String,
@@ -645,6 +727,7 @@ private fun DeskDockView(
     nowPlayingTitle: String? = null,
     isMusicPlaying: Boolean = false,
     onOpenMusic: () -> Unit = {},
+    onTapClock: () -> Unit = {},
     onTapEmoji: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "emoji_pulse")
@@ -704,23 +787,59 @@ private fun DeskDockView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceEvenly
     ) {
-        // 顶部时钟
+        // 顶部时钟（轻点本地报时） + 实时天气小卡片 + 倒计时胶囊
         Row(
-            verticalAlignment = Alignment.Bottom,
+            verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = clockText,
+                modifier = Modifier.clickable(onClick = onTapClock),
                 fontSize = 48.sp,
                 fontWeight = FontWeight.Light,
                 color = deskTheme.textPrimary
             )
-            Text(
-                text = dateText,
-                modifier = Modifier.padding(bottom = 10.dp),
-                style = MaterialTheme.typography.titleMedium,
-                color = deskTheme.textSecondary
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = dateText,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = deskTheme.textSecondary
+                )
+                if (weatherSnap != null) {
+                    val wEmoji = when (weatherSnap.scene) {
+                        "snow" -> "❄️"
+                        "rain" -> "🌧️"
+                        "sunny" -> "☀️"
+                        else -> "☁️"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = deskTheme.surface.copy(alpha = 0.72f)
+                    ) {
+                        Text(
+                            text = "$wEmoji ${if (weatherSnap.tempC.isNotBlank()) "${weatherSnap.tempC}°C · " else ""}${weatherSnap.label}${if (weatherSnap.area.isNotBlank()) " · ${weatherSnap.area}" else ""}",
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = deskTheme.eyeColor
+                        )
+                    }
+                }
+            }
+            if (timerState != null) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (timerState.isFinished) Color(0xFFD9534F) else deskTheme.accent.copy(alpha = 0.25f),
+                    modifier = Modifier.clickable { TimerManager.dismiss() }
+                ) {
+                    Text(
+                        text = if (timerState.isFinished) "⏰ ${timerState.label}时间到！（点此关闭）"
+                        else "⏱️ ${timerState.formattedRemaining()} · ${timerState.label}",
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (timerState.isFinished) Color.White else deskTheme.eyeColor
+                    )
+                }
+            }
         }
 
         // 中央动态表情区域（轻点脸蛋戳一戳卖萌；对话请点底部大按钮）

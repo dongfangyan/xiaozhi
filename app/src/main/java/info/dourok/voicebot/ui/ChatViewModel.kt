@@ -17,6 +17,8 @@ import info.dourok.voicebot.OpusStreamPlayer
 import info.dourok.voicebot.data.SettingsRepository
 import info.dourok.voicebot.data.model.DeviceInfo
 import info.dourok.voicebot.data.model.TransportType
+import info.dourok.voicebot.device.OfflineCommandEngine
+import info.dourok.voicebot.device.OfflineVoiceRecognizer
 import info.dourok.voicebot.mcp.McpManager
 import info.dourok.voicebot.music.LocalMusicPlayer
 import info.dourok.voicebot.protocol.AbortReason
@@ -27,6 +29,7 @@ import info.dourok.voicebot.protocol.Protocol
 import info.dourok.voicebot.protocol.WebsocketProtocol
 import info.dourok.voicebot.ui.components.ExternalThemeManager
 import info.dourok.voicebot.ui.components.ExternalThemePack
+import info.dourok.voicebot.widget.XiaozhiWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -94,8 +97,9 @@ class ChatViewMode @Inject constructor(
             }
         }
     )
-    val weatherFlow = MutableStateFlow<WeatherSnapshot?>(null)
+    val weatherFlow = MutableStateFlow<WeatherSnapshot?>(SceneAutoDetector.loadCachedWeather(context))
     val externalPacksFlow = MutableStateFlow<List<ExternalThemePack>>(emptyList())
+    val offlineModeFlow = MutableStateFlow(false)
 
     var encoder: OpusEncoder? = null
     var decoder: OpusDecoder? = null
@@ -132,10 +136,71 @@ class ChatViewMode @Inject constructor(
                 val city = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
                     .getString("weather_city", "") ?: ""
                 val snap = SceneAutoDetector.fetchWeather(city)
-                if (snap != null) weatherFlow.value = snap
+                if (snap != null) {
+                    weatherFlow.value = snap
+                    SceneAutoDetector.saveCachedWeather(context, snap)
+                    XiaozhiWidgetProvider.refreshAll(context)
+                }
                 delay(30L * 60L * 1000L) // 每 30 分钟静默刷新一次
             }
         }
+    }
+
+    private fun startOfflineVoiceFallback() {
+        offlineModeFlow.value = true
+        recorder?.stopRecording()
+        recorder = null
+        val hasMic = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            deviceState = DeviceState.IDLE
+            statusHintFlow.value = "断网离线模式（无麦克风权限，可点时钟报时或输入文字）"
+            return
+        }
+        viewModelScope.launch {
+            val ok = OfflineVoiceRecognizer.ensureModelLoaded(context)
+            if (!ok) {
+                deviceState = DeviceState.IDLE
+                statusHintFlow.value = "断网离线模式（可用本地音乐/遥控/文字指令）"
+                return@launch
+            }
+            val started = OfflineVoiceRecognizer.startListening(
+                context = context,
+                onPartial = { p ->
+                    statusHintFlow.value = "离线听：$p"
+                },
+                onFinalResult = { text ->
+                    handleOfflineUtterance(text)
+                }
+            )
+            deviceState = if (started) DeviceState.LISTENING else DeviceState.IDLE
+            statusHintFlow.value = if (started) "离线语音已就绪，请直接说指令" else "离线语音启动失败"
+        }
+    }
+
+    private fun handleOfflineUtterance(text: String) {
+        viewModelScope.launch {
+            display.setChatMessage("user", text)
+            val res = OfflineCommandEngine.execute(context, text)
+            if (res.handled) {
+                display.setChatMessage("assistant", res.reply)
+                display.setEmotion("happy")
+                statusHintFlow.value = "离线已执行：${res.reply.take(18)}"
+                if (res.speak) OfflineVoiceRecognizer.speakLocal(context, res.reply)
+            } else {
+                val hint = "离线模式支持：几点了 / 电量 / 放歌 / 暂停 / 下一首 / 开空调 / 关空调 / 晚安模式 / 10分钟倒计时 / 识字"
+                display.setChatMessage("assistant", "没匹配到本地指令：$text")
+                statusHintFlow.value = hint
+            }
+        }
+    }
+
+    fun announceTimeLocally() {
+        val msg = OfflineCommandEngine.getTimeAnnouncement(context)
+        display.setChatMessage("assistant", msg)
+        statusHintFlow.value = msg
+        OfflineVoiceRecognizer.speakLocal(context, msg)
     }
 
     private fun startSession() {
@@ -147,11 +212,12 @@ class ChatViewMode @Inject constructor(
             deviceState = DeviceState.CONNECTING
             val opened = protocol.openAudioChannel()
             if (!opened) {
-                Log.e(TAG, "Failed to open audio channel")
-                deviceState = DeviceState.IDLE
-                statusHintFlow.value = "连接失败，点击下方按钮重试或检查设置"
+                Log.e(TAG, "Failed to open audio channel, switching to offline voice mode")
+                startOfflineVoiceFallback()
                 return@launch
             }
+            offlineModeFlow.value = false
+            OfflineVoiceRecognizer.stopListening()
 
             startAudioPlayback()
             protocol.sendStartListening(ListeningMode.AUTO_STOP)
@@ -325,13 +391,26 @@ class ChatViewMode @Inject constructor(
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
             if (!protocol.isAudioChannelOpened()) {
+                // 先尝试本地离线指令兜底（秒执行，不用等联网超时）
+                val offlineRes = OfflineCommandEngine.execute(context, trimmed)
+                if (offlineRes.handled) {
+                    display.setChatMessage("user", trimmed)
+                    display.setChatMessage("assistant", offlineRes.reply)
+                    display.setEmotion("happy")
+                    statusHintFlow.value = "离线已执行"
+                    if (offlineRes.speak) OfflineVoiceRecognizer.speakLocal(context, offlineRes.reply)
+                    return@launch
+                }
                 deviceState = DeviceState.CONNECTING
                 statusHintFlow.value = "正在重新连接..."
                 if (!protocol.openAudioChannel()) {
-                    deviceState = DeviceState.IDLE
-                    statusHintFlow.value = "连接失败，请检查网络或设置"
+                    startOfflineVoiceFallback()
+                    display.setChatMessage("user", trimmed)
+                    display.setChatMessage("assistant", "当前断网，本地支持：几点了/电量/放歌/暂停/下一首/开空调/关空调/晚安模式/倒计时/识字")
                     return@launch
                 }
+                offlineModeFlow.value = false
+                OfflineVoiceRecognizer.stopListening()
                 startAudioPlayback()
             }
             display.setChatMessage("user", trimmed)
@@ -381,6 +460,15 @@ class ChatViewMode @Inject constructor(
         "birthday", "night", "sport", "cooking", "travel", "music"
     )
 
+    fun setScene(scene: String?) {
+        sceneFlow.value = scene
+        if (scene == null) SceneAutoDetector.setMcpScene(null)
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).edit().apply {
+            if (scene == null) remove("paofu_scene") else putString("paofu_scene", scene)
+            apply()
+        }
+    }
+
     fun cycleScene() {
         val activeExtPack = faceModeFlow.value.takeIf { it.startsWith("EXT:") }?.let { mode ->
             val id = mode.removePrefix("EXT:")
@@ -393,12 +481,7 @@ class ChatViewMode @Inject constructor(
         }
         val currentIdx = cycleList.indexOf(sceneFlow.value)
         val next = cycleList[(currentIdx + 1) % cycleList.size]
-        sceneFlow.value = next
-        if (next == null) SceneAutoDetector.setMcpScene(null)
-        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).edit().apply {
-            if (next == null) remove("paofu_scene") else putString("paofu_scene", next)
-            apply()
-        }
+        setScene(next)
     }
 
     private val previewEmotions = listOf(
@@ -411,9 +494,9 @@ class ChatViewMode @Inject constructor(
 
     fun previewNextEmotion() {
         if (sceneFlow.value != null) {
-            sceneFlow.value = null
-            context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-                .edit().remove("paofu_scene").apply()
+            setScene(null)
+        } else {
+            SceneAutoDetector.setMcpScene(null)
         }
         val activeExtPack = faceModeFlow.value.takeIf { it.startsWith("EXT:") }?.let { mode ->
             val id = mode.removePrefix("EXT:")
@@ -449,11 +532,12 @@ class ChatViewMode @Inject constructor(
                     statusHintFlow.value = "正在连接..."
                     if (!protocol.isAudioChannelOpened()) {
                         if (!protocol.openAudioChannel()) {
-                            deviceState = DeviceState.IDLE
-                            statusHintFlow.value = "连接失败，点击重试"
+                            startOfflineVoiceFallback()
                             return@launch
                         }
                     }
+                    offlineModeFlow.value = false
+                    OfflineVoiceRecognizer.stopListening()
                     keepListening = true
                     startAudioPlayback()
                     protocol.sendStartListening(ListeningMode.AUTO_STOP)
@@ -474,9 +558,15 @@ class ChatViewMode @Inject constructor(
                 }
 
                 DeviceState.LISTENING -> {
-                    protocol.sendStopListening()
-                    deviceState = DeviceState.IDLE
-                    statusHintFlow.value = "已暂停聆听，点击继续对话"
+                    if (offlineModeFlow.value) {
+                        OfflineVoiceRecognizer.stopListening()
+                        deviceState = DeviceState.IDLE
+                        statusHintFlow.value = "离线语音已暂停，点击重连或继续离线聆听"
+                    } else {
+                        protocol.sendStopListening()
+                        deviceState = DeviceState.IDLE
+                        statusHintFlow.value = "已暂停聆听，点击继续对话"
+                    }
                 }
 
                 else -> {
@@ -505,6 +595,7 @@ class ChatViewMode @Inject constructor(
         recordingJob?.cancel()
         playbackJob?.cancel()
         protocol.dispose()
+        OfflineVoiceRecognizer.release()
         encoder?.release()
         decoder?.release()
         player?.stop()

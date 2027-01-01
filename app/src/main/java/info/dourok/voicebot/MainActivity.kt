@@ -49,9 +49,12 @@ import dagger.hilt.android.components.ActivityComponent
 import info.dourok.voicebot.data.FormRepository
 import info.dourok.voicebot.ui.ActivationScreen
 import info.dourok.voicebot.ui.ChatScreen
+import android.content.Intent
 import info.dourok.voicebot.ui.IrRemoteScreen
+import info.dourok.voicebot.ui.LiteracyState
 import info.dourok.voicebot.ui.MusicScreen
 import info.dourok.voicebot.ui.ServerFormScreen
+import info.dourok.voicebot.widget.XiaozhiWidgetProvider
 import info.dourok.voicebot.ui.theme.VoicebotclientandroidTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,8 +69,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-//        (getSystemService(AUDIO_SERVICE) as AudioManager).mode = AudioManager.MODE_IN_COMMUNICATION
         Log.d("MainActivity", "onCreate")
+        val initialTarget = intent?.getStringExtra(XiaozhiWidgetProvider.EXTRA_SHORTCUT_TARGET)
         val audioReadPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_AUDIO
         } else {
@@ -87,20 +90,41 @@ class MainActivity : ComponentActivity() {
                 Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
                     Column {
                         Spacer(modifier = Modifier.height(innerPadding.calculateTopPadding()))
-                        AppNavigation()
+                        AppNavigation(initialTarget = initialTarget)
                     }
                 }
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val target = intent.getStringExtra(XiaozhiWidgetProvider.EXTRA_SHORTCUT_TARGET) ?: return
+        if (target == "literacy") {
+            LiteracyState.openFlow.value = true
+        }
+    }
 }
 
 @Composable
-fun AppNavigation() {
+fun AppNavigation(initialTarget: String? = null) {
     val navController = rememberNavController()
     val activity = LocalContext.current as Activity
     val entryPoint = EntryPointAccessors.fromActivity(activity, NavigationEntryPoint::class.java)
     val navigationEvents = entryPoint.getNavigationEvents()
+
+    LaunchedEffect(initialTarget) {
+        when (initialTarget) {
+            "voice" -> navController.navigate("chat") { launchSingleTop = true }
+            "literacy" -> {
+                LiteracyState.openFlow.value = true
+                navController.navigate("chat") { launchSingleTop = true }
+            }
+            "ir" -> navController.navigate("ir") { launchSingleTop = true }
+            "music" -> navController.navigate("music") { launchSingleTop = true }
+        }
+    }
 
 
     Log.d("AppNavigation", "navigationEvents: $navigationEvents")

@@ -16,8 +16,8 @@ android {
         applicationId = "info.dourok.voicebot"
         minSdk = 24
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.0-P601-v14"
+        versionCode = 20
+        versionName = "1.0-P601-v19"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -95,6 +95,8 @@ dependencies {
     kapt(libs.hilt.android.compiler)
 
     implementation(libs.paho.mqtt.android)
+    implementation("com.alphacephei:vosk-android:0.3.47")
+    implementation("net.java.dev.jna:jna:5.13.0@aar")
 
     testImplementation(kotlin("test"))
     testImplementation(libs.json)

@@ -6,10 +6,14 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.util.Log
+import info.dourok.voicebot.device.DevicePowerController
+import info.dourok.voicebot.device.RoutineManager
+import info.dourok.voicebot.device.TimerManager
 import info.dourok.voicebot.ir.IrDeviceStore
 import info.dourok.voicebot.ir.IrEncoders
 import info.dourok.voicebot.ir.IrTransmitter
 import info.dourok.voicebot.music.LocalMusicPlayer
+import info.dourok.voicebot.ui.LiteracyState
 import info.dourok.voicebot.ui.SceneAutoDetector
 import org.json.JSONArray
 import org.json.JSONObject
@@ -226,7 +230,7 @@ class McpManager(private val context: Context) {
             })
             put(JSONObject().apply {
                 put("name", "self.scene.set")
-                put("description", "切换泡芙桌搭的动画场景，支持：auto(恢复节日/天气/时间自动切换)、snow(下雪)、rain(下雨)、newyear(新年)、office(办公)、sunny(晴天)、study(学习)、birthday(生日)、night(夜晚)、sport(运动)、cooking(做饭)、travel(旅行)、music(听歌)。")
+                put("description", "主动切换小智桌搭（米苏/慕思/泡芙）的动画场景。只要用户提到听歌/放歌、学习/刷题、办公/加班、做饭/火锅、运动/跑步、旅行、睡觉/晚安、生日、新年、下雪/下雨/晴天，或者要求换场景，就主动调用本工具！支持：auto(恢复节日/天气/时间自动切换)、snow(下雪)、rain(下雨)、newyear(新年)、office(办公)、sunny(晴天)、study(学习)、birthday(生日)、night(夜晚)、sport(运动)、cooking(做饭)、travel(旅行)、music(听歌)。")
                 put("inputSchema", JSONObject().apply {
                     put("type", "object")
                     put("properties", JSONObject().apply {
@@ -236,6 +240,92 @@ class McpManager(private val context: Context) {
                         })
                     })
                     put("required", JSONArray().apply { put("scene") })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.device.power")
+                put("description", "控制当前三星 P601 平板的电源与屏幕：screen_off/lock(息屏锁屏省电)、wake(恢复常亮)、shutdown(真关机，必须传 confirm=true 才执行；首次听到“关机”先询问确认或传 confirm=false)、reboot(重启，必须 confirm=true)。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "string")
+                            put("description", "screen_off / lock / wake / shutdown / reboot")
+                        })
+                        put("confirm", JSONObject().apply {
+                            put("type", "boolean")
+                            put("description", "shutdown/reboot 二次确认标志；仅在用户明确说“确认关机/确认重启”时传 true")
+                        })
+                    })
+                    put("required", JSONArray().apply { put("action") })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.device.set_media")
+                put("description", "调节平板媒体音量和屏幕亮度，支持绝对百分比或相对增减。例如“声音大一点”“音量调到30%”“屏幕暗一点”“静音”。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("volume_percent", JSONObject().apply { put("type", "integer"); put("description", "目标音量 0-100，可选") })
+                        put("volume_delta", JSONObject().apply { put("type", "integer"); put("description", "音量增减百分比（如 +15 / -15），可选") })
+                        put("brightness_percent", JSONObject().apply { put("type", "integer"); put("description", "目标屏幕亮度 5-100，可选") })
+                        put("brightness_delta", JSONObject().apply { put("type", "integer"); put("description", "亮度增减百分比（如 +20 / -20），可选") })
+                        put("mute", JSONObject().apply { put("type", "boolean"); put("description", "是否静音，可选") })
+                    })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.routine.run")
+                put("description", "执行一句话联动场景模式：goodnight(晚安模式：停音乐+关空调+夜晚场景+调暗省电)、leave_home(出门模式：停音乐+关家电+锁屏)、study_mode(学习专注模式：切学习场景+25分钟番茄钟)、cooking_mode(做饭模式：切做饭场景+可选定时)、wake_up(早安模式：恢复常亮与自动场景)。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("routine", JSONObject().apply {
+                            put("type", "string")
+                            put("description", "goodnight / leave_home / study_mode / cooking_mode / wake_up")
+                        })
+                        put("timer_minutes", JSONObject().apply {
+                            put("type", "integer")
+                            put("description", "可选倒计时分钟数（如做饭 15 分钟、学习 25 分钟）")
+                        })
+                    })
+                    put("required", JSONArray().apply { put("routine") })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.timer.set")
+                put("description", "设置倒计时 / 番茄钟 / 提醒（如做饭定时、宝宝午睡提醒、学习25分钟番茄钟），到点响铃并自动切对应场景。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("minutes", JSONObject().apply { put("type", "integer"); put("description", "倒计时分钟数，可选") })
+                        put("seconds", JSONObject().apply { put("type", "integer"); put("description", "倒计时秒数，可选") })
+                        put("label", JSONObject().apply { put("type", "string"); put("description", "提醒名称，如：做饭、番茄钟、午睡") })
+                        put("scene", JSONObject().apply { put("type", "string"); put("description", "可选联动场景：cooking/study/night/sport") })
+                    })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.timer.control")
+                put("description", "查询或取消当前倒计时：status / cancel。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply { put("type", "string"); put("description", "status / cancel") })
+                    })
+                    put("required", JSONArray().apply { put("action") })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.literacy.open")
+                put("description", "打开或关闭平板上的 1-3 岁宝宝识字大卡片模式（带拼音、Emoji、儿歌口诀和温柔慢速朗读）。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("open", JSONObject().apply { put("type", "boolean"); put("description", "true 打开，false 关闭") })
+                        put("category", JSONObject().apply { put("type", "string"); put("description", "可选分类：全部/家人/身体/自然/动物/水果/数字") })
+                    })
+                    put("required", JSONArray().apply { put("open") })
                 })
             })
         }
@@ -286,6 +376,42 @@ class McpManager(private val context: Context) {
                 } else {
                     toolTextResult("不支持的场景：$scene（支持 auto/snow/rain/newyear/office/sunny/study/birthday/night/sport/cooking/travel/music）", true)
                 }
+            }
+            "self.device.power" -> {
+                val act = args.optString("action").trim()
+                val confirm = args.optBoolean("confirm", false)
+                val (msg, isErr) = DevicePowerController.execute(context, act, confirm)
+                toolTextResult(msg, isErr)
+            }
+            "self.device.set_media" -> setDeviceMedia(args)
+            "self.routine.run" -> {
+                val routine = args.optString("routine").trim()
+                val mins = if (args.has("timer_minutes") && !args.isNull("timer_minutes")) args.optInt("timer_minutes") else null
+                val (msg, isErr) = RoutineManager.runRoutine(context, routine, mins)
+                toolTextResult(msg, isErr)
+            }
+            "self.timer.set" -> {
+                val mins = if (args.has("minutes") && !args.isNull("minutes")) args.optInt("minutes") else 0
+                val secs = if (args.has("seconds") && !args.isNull("seconds")) args.optInt("seconds") else 0
+                val total = mins * 60 + secs
+                if (total <= 0) toolTextResult("请提供有效的倒计时分钟数或秒数", true)
+                else {
+                    val label = args.optString("label").ifBlank { "倒计时" }
+                    val scene = args.optString("scene").takeIf { it.isNotBlank() }
+                    toolTextResult(TimerManager.startTimer(context, total, label, scene), false)
+                }
+            }
+            "self.timer.control" -> {
+                val act = args.optString("action").lowercase().trim()
+                val msg = if (act == "cancel" || act == "stop" || act == "取消") TimerManager.cancel() else TimerManager.statusText()
+                toolTextResult(msg, false)
+            }
+            "self.literacy.open" -> {
+                val open = args.optBoolean("open", true)
+                val cat = args.optString("category").takeIf { it.isNotBlank() }
+                if (cat != null) LiteracyState.selectedCategoryFlow.value = cat
+                LiteracyState.openFlow.value = open
+                toolTextResult(if (open) "已打开宝宝识字大卡片${cat?.let { "（分类：$it）" } ?: ""}" else "已关闭宝宝识字大卡片", false)
             }
             else -> toolTextResult("未知工具: $toolName", true)
         }
@@ -456,6 +582,45 @@ class McpManager(private val context: Context) {
             Log.e(TAG, "Failed to open $targetPkg", e)
             toolTextResult("打开「$query」失败: ${e.message}", true)
         }
+    }
+
+    private fun setDeviceMedia(args: JSONObject): JSONObject {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val changes = mutableListOf<String>()
+
+        if (args.has("mute") && !args.isNull("mute") && args.optBoolean("mute")) {
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            changes.add("已静音")
+        } else if (args.has("volume_percent") && !args.isNull("volume_percent")) {
+            val pct = args.optInt("volume_percent").coerceIn(0, 100)
+            val target = Math.round(maxVol * pct / 100f)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            changes.add("音量调到 ${pct}%")
+        } else if (args.has("volume_delta") && !args.isNull("volume_delta")) {
+            val curPct = Math.round(curVol * 100f / maxVol)
+            val nextPct = (curPct + args.optInt("volume_delta")).coerceIn(0, 100)
+            val target = Math.round(maxVol * nextPct / 100f)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            changes.add("音量调到 ${nextPct}%")
+        }
+
+        val curBrightPct = Math.round((DevicePowerController.brightnessOverrideFlow.value ?: 0.5f) * 100f)
+        if (args.has("brightness_percent") && !args.isNull("brightness_percent")) {
+            val pct = args.optInt("brightness_percent").coerceIn(5, 100)
+            DevicePowerController.screenSleepFlow.value = false
+            DevicePowerController.brightnessOverrideFlow.value = pct / 100f
+            changes.add("屏幕亮度调到 ${pct}%")
+        } else if (args.has("brightness_delta") && !args.isNull("brightness_delta")) {
+            val nextPct = (curBrightPct + args.optInt("brightness_delta")).coerceIn(5, 100)
+            DevicePowerController.screenSleepFlow.value = false
+            DevicePowerController.brightnessOverrideFlow.value = nextPct / 100f
+            changes.add("屏幕亮度调到 ${nextPct}%")
+        }
+
+        return if (changes.isEmpty()) toolTextResult("未提供音量或亮度参数", true)
+        else toolTextResult(changes.joinToString("，"), false)
     }
 
     private fun getDeviceStatusText(): String {
