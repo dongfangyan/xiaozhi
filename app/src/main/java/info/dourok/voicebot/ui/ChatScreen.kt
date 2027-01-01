@@ -94,18 +94,21 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import info.dourok.voicebot.device.DailyTask
+import info.dourok.voicebot.device.DailyTaskManager
 import info.dourok.voicebot.device.DevicePowerController
 import info.dourok.voicebot.device.TimerManager
 import info.dourok.voicebot.device.TimerState
 import info.dourok.voicebot.music.LocalMusicPlayer
+import info.dourok.voicebot.widget.XiaozhiWidgetProvider
 import info.dourok.voicebot.ui.components.DeskTheme
 import info.dourok.voicebot.ui.components.ExternalThemePack
-import info.dourok.voicebot.ui.components.PaofuBackdrop
 import info.dourok.voicebot.ui.components.PaofuFace
 import info.dourok.voicebot.ui.components.RobotFace
 import kotlinx.coroutines.delay
@@ -380,6 +383,23 @@ fun ChatScreen(
 
     var showMore by remember { mutableStateOf(false) }
     var showWeather by remember { mutableStateOf(false) }
+    var showTimer by remember { mutableStateOf(false) }
+    // 每日任务：面板开关走 DailyTaskManager.panelOpenFlow，小组件点击也能打开
+    val showTasks by DailyTaskManager.panelOpenFlow.collectAsState()
+    val dailyTasks by DailyTaskManager.tasksFlow.collectAsState()
+    val taskStreak by DailyTaskManager.streakFlow.collectAsState()
+    var runningTaskId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { DailyTaskManager.ensureLoaded(context) }
+    // 任务倒计时到点自动打勾（手动打勾在面板里）
+    LaunchedEffect(timerState?.isFinished, runningTaskId) {
+        val taskId = runningTaskId
+        if (timerState?.isFinished == true && taskId != null) {
+            val allDone = DailyTaskManager.setDone(context, taskId, true)
+            XiaozhiWidgetProvider.refreshAll(context)
+            if (allDone) SceneAutoDetector.setMcpScene("newyear", "今日任务全部完成")
+            runningTaskId = null
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -389,8 +409,8 @@ fun ChatScreen(
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                enabled = showMore || showWeather
-            ) { showMore = false; showWeather = false }
+                enabled = showMore || showWeather || showTimer
+            ) { showMore = false; showWeather = false; showTimer = false }
     ) {
         // 已去掉角色场景自带背景，统一使用 App 双主题渐变（少女清新粉白 / 黑金）
         Column(
@@ -444,7 +464,7 @@ fun ChatScreen(
                     nowPlayingTitle = playbackState.currentTrack?.title,
                     isMusicPlaying = playbackState.isPlaying,
                     onOpenMusic = onOpenMusic,
-                    onTapWeather = { showMore = false; showWeather = true },
+                    onTapWeather = { showMore = false; showTimer = false; DailyTaskManager.panelOpenFlow.value = false; showWeather = true },
                     onTapClock = { viewModel.announceTimeLocally() },
                     onTapEmoji = { viewModel.toggleChatState() },
                     isDisconnected = isDisconnected,
@@ -579,7 +599,7 @@ fun ChatScreen(
                     // 更多：accent 圆底 ···，点开右侧 240dp 毛玻璃条
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
-                            onClick = { showWeather = false; showMore = !showMore },
+                            onClick = { showWeather = false; showTimer = false; DailyTaskManager.panelOpenFlow.value = false; showMore = !showMore },
                             modifier = Modifier.size(48.dp).background(
                                 deskTheme.accent.copy(alpha = if (showMore) 1f else 0.85f),
                                 CircleShape
@@ -670,6 +690,28 @@ fun ChatScreen(
                         }
                     }
                     MoreRow("屏幕", if (keepScreenOn) "常亮" else "息屏", deskTheme) { viewModel.toggleKeepScreenOn() }
+                    MoreRow(
+                        "定时",
+                        when {
+                            timerState == null -> "未设置"
+                            timerState!!.isFinished -> "时间到"
+                            else -> timerState!!.formattedRemaining()
+                        },
+                        deskTheme
+                    ) { showMore = false; showWeather = false; showTimer = true }
+                    MoreRow(
+                        "今日任务",
+                        run {
+                            val today = DailyTaskManager.today()
+                            val done = dailyTasks.count { it.isDoneToday(today) }
+                            if (dailyTasks.isEmpty()) "未设置" else "$done/${dailyTasks.size}"
+                        },
+                        deskTheme
+                    ) {
+                        showMore = false; showWeather = false; showTimer = false
+                        DailyTaskManager.ensureLoaded(context)
+                        DailyTaskManager.panelOpenFlow.value = true
+                    }
                     Spacer(modifier = Modifier.height(24.dp))
                 }
             }
@@ -695,6 +737,119 @@ fun ChatScreen(
                 onAutoLocate = { viewModel.clearWeatherCity() },
                 onRefresh = { viewModel.refreshWeatherNow() }
             )
+        }
+
+        // 定时：右侧滑入毛玻璃条（与天气条同风格）
+        AnimatedVisibility(
+            visible = showTimer,
+            modifier = Modifier.align(Alignment.CenterEnd),
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+        ) {
+            TimerSidePanel(
+                deskTheme = deskTheme,
+                timerState = timerState,
+                onClose = { showTimer = false },
+                onStart = { minutes, label ->
+                    TimerManager.startTimer(context, minutes * 60, label)
+                },
+                onCancel = { TimerManager.cancel() }
+            )
+        }
+
+        // 每日任务：居中大毛玻璃卡（进度/打勾/开始/新建），小组件点击也可打开
+        if (showTasks) {
+            DailyTasksPanel(
+                deskTheme = deskTheme,
+                tasks = dailyTasks,
+                streakDays = taskStreak,
+                timerState = timerState,
+                runningTaskId = runningTaskId,
+                onClose = { DailyTaskManager.panelOpenFlow.value = false },
+                onToggleDone = { task ->
+                    val allDone = DailyTaskManager.toggleDone(context, task.id)
+                    XiaozhiWidgetProvider.refreshAll(context)
+                    if (allDone) SceneAutoDetector.setMcpScene("newyear", "今日任务全部完成")
+                },
+                onStartTask = { task ->
+                    runningTaskId = task.id
+                    TimerManager.startTimer(context, task.minutes * 60, task.name)
+                },
+                onDeleteTask = { task ->
+                    if (runningTaskId == task.id) runningTaskId = null
+                    DailyTaskManager.deleteTask(context, task.id)
+                    XiaozhiWidgetProvider.refreshAll(context)
+                },
+                onAddTask = { name, category, minutes, repeat ->
+                    DailyTaskManager.addTask(context, name, category, minutes, repeat)
+                    XiaozhiWidgetProvider.refreshAll(context)
+                }
+            )
+        }
+
+        // 到点提醒：居中毛玻璃大卡 + 遮罩，点「知道了」停铃关闭
+        if (timerState?.isFinished == true) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(deskTheme.bgBottom.copy(alpha = 0.55f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { },
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(40.dp),
+                    color = deskTheme.surface.copy(alpha = 0.92f),
+                    shadowElevation = 24.dp,
+                    modifier = Modifier
+                        .widthIn(max = 520.dp)
+                        .fillMaxWidth(0.72f)
+                        .border(
+                            width = 1.dp,
+                            color = deskTheme.accent.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(40.dp)
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text("⏰", fontSize = 56.sp)
+                        Text(
+                            "时间到！",
+                            fontSize = 40.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = deskTheme.textPrimary
+                        )
+                        Text(
+                            timerState!!.label,
+                            fontSize = 22.sp,
+                            color = deskTheme.textSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = deskTheme.accent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { TimerManager.dismiss() }
+                        ) {
+                            Text(
+                                "知道了 / 停止响铃",
+                                modifier = Modifier.padding(vertical = 16.dp),
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (deskTheme == DeskTheme.SAKURA_FRESH || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.NEON_SAKURA) Color.White else Color(0xFF1A1A20),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         if (showLiteracy) {
@@ -1046,6 +1201,667 @@ private fun WeatherSidePanel(
                 color = deskTheme.textSecondary.copy(alpha = 0.8f)
             )
             Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun TimerSidePanel(
+    deskTheme: DeskTheme,
+    timerState: TimerState?,
+    onClose: () -> Unit,
+    onStart: (minutes: Int, label: String) -> Unit,
+    onCancel: () -> Unit
+) {
+    var customMinutes by remember { mutableStateOf("") }
+    var customLabel by remember { mutableStateOf("") }
+    val accentContent =
+        if (deskTheme == DeskTheme.SAKURA_FRESH || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.NEON_SAKURA) {
+            Color.White
+        } else {
+            Color(0xFF1A1A20)
+        }
+    val presets = listOf(
+        3 to "倒计时", 5 to "倒计时", 10 to "倒计时",
+        15 to "做饭", 25 to "番茄钟", 30 to "倒计时"
+    )
+    val running = timerState != null && !timerState.isFinished
+
+    Surface(
+        shape = RoundedCornerShape(36.dp),
+        color = deskTheme.surface.copy(alpha = 0.86f),
+        shadowElevation = 18.dp,
+        modifier = Modifier
+            .padding(end = 16.dp, top = 16.dp, bottom = 16.dp)
+            .width(280.dp)
+            .fillMaxHeight()
+            .border(
+                width = 1.dp,
+                color = deskTheme.textSecondary.copy(alpha = 0.18f),
+                shape = RoundedCornerShape(36.dp)
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("定时", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Default.Close, contentDescription = "关闭定时", tint = deskTheme.textSecondary)
+                }
+            }
+
+            if (running) {
+                // 运行中：大号倒计时 + 进度条 + 取消
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        timerState!!.formattedRemaining(),
+                        fontSize = 56.sp,
+                        fontWeight = FontWeight.Light,
+                        color = deskTheme.textPrimary
+                    )
+                    Text(timerState.label, fontSize = 16.sp, color = deskTheme.textSecondary)
+                    val progress = if (timerState.totalSeconds > 0) {
+                        1f - timerState.remainingSeconds.toFloat() / timerState.totalSeconds.toFloat()
+                    } else 0f
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(8.dp)
+                            .background(deskTheme.textSecondary.copy(alpha = 0.22f), RoundedCornerShape(50))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                                .fillMaxHeight()
+                                .background(deskTheme.accent, RoundedCornerShape(50))
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = deskTheme.surface.copy(alpha = 0.5f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, Color(0xFFD9534F).copy(alpha = 0.6f), RoundedCornerShape(50))
+                        .clickable { onCancel() }
+                ) {
+                    Text(
+                        "取消定时",
+                        modifier = Modifier.padding(vertical = 13.dp),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFD9534F),
+                        textAlign = TextAlign.Center
+                    )
+                }
+                Text(
+                    "也可以点下面预设重新开始一个新定时。",
+                    fontSize = 12.sp,
+                    color = deskTheme.textSecondary.copy(alpha = 0.8f)
+                )
+            }
+
+            Text("快捷预设", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = deskTheme.textSecondary)
+            presets.chunked(2).forEach { rowPresets ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowPresets.forEach { (minutes, label) ->
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = deskTheme.accent.copy(alpha = 0.16f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .border(1.dp, deskTheme.accent.copy(alpha = 0.4f), RoundedCornerShape(24.dp))
+                                .clickable { onStart(minutes, label) }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 12.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    "$minutes 分钟",
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = deskTheme.textPrimary
+                                )
+                                if (label != "倒计时") {
+                                    Text(label, fontSize = 12.sp, color = deskTheme.accent)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text("自定义", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = deskTheme.textSecondary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = customMinutes,
+                    onValueChange = { customMinutes = it.filter { c -> c.isDigit() }.take(3) },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    placeholder = { Text("分钟", color = deskTheme.textSecondary.copy(alpha = 0.7f)) },
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Next
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = deskTheme.textPrimary,
+                        unfocusedTextColor = deskTheme.textPrimary,
+                        focusedContainerColor = deskTheme.surface.copy(alpha = 0.55f),
+                        unfocusedContainerColor = deskTheme.surface.copy(alpha = 0.55f),
+                        focusedBorderColor = deskTheme.accent,
+                        unfocusedBorderColor = deskTheme.textSecondary.copy(alpha = 0.35f),
+                        cursorColor = deskTheme.accent
+                    )
+                )
+                OutlinedTextField(
+                    value = customLabel,
+                    onValueChange = { customLabel = it.take(12) },
+                    modifier = Modifier.weight(1.2f),
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    placeholder = { Text("标签（可选）", color = deskTheme.textSecondary.copy(alpha = 0.7f)) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = {
+                        val m = customMinutes.toIntOrNull()
+                        if (m != null && m > 0) onStart(m, customLabel.trim().ifBlank { "倒计时" })
+                    }),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = deskTheme.textPrimary,
+                        unfocusedTextColor = deskTheme.textPrimary,
+                        focusedContainerColor = deskTheme.surface.copy(alpha = 0.55f),
+                        unfocusedContainerColor = deskTheme.surface.copy(alpha = 0.55f),
+                        focusedBorderColor = deskTheme.accent,
+                        unfocusedBorderColor = deskTheme.textSecondary.copy(alpha = 0.35f),
+                        cursorColor = deskTheme.accent
+                    )
+                )
+            }
+            val customValid = (customMinutes.toIntOrNull() ?: 0) > 0
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = deskTheme.accent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (customValid) 1f else 0.45f)
+                    .clickable(enabled = customValid) {
+                        onStart(customMinutes.toInt(), customLabel.trim().ifBlank { "倒计时" })
+                    }
+            ) {
+                Text(
+                    "开始定时",
+                    modifier = Modifier.padding(vertical = 13.dp),
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accentContent,
+                    textAlign = TextAlign.Center
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun DailyTasksPanel(
+    deskTheme: DeskTheme,
+    tasks: List<DailyTask>,
+    streakDays: Int,
+    timerState: TimerState?,
+    runningTaskId: String?,
+    onClose: () -> Unit,
+    onToggleDone: (DailyTask) -> Unit,
+    onStartTask: (DailyTask) -> Unit,
+    onDeleteTask: (DailyTask) -> Unit,
+    onAddTask: (name: String, category: String, minutes: Int, repeatDaily: Boolean) -> Unit
+) {
+    var showNewTask by remember { mutableStateOf(false) }
+    val today = DailyTaskManager.today()
+    val doneCount = tasks.count { it.isDoneToday(today) }
+    val allDone = tasks.isNotEmpty() && doneCount == tasks.size
+    val accentContent =
+        if (deskTheme == DeskTheme.SAKURA_FRESH || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.NEON_SAKURA) {
+            Color.White
+        } else {
+            Color(0xFF1A1A20)
+        }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(deskTheme.bgBottom.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClose() },
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(40.dp),
+            color = deskTheme.surface.copy(alpha = 0.92f),
+            shadowElevation = 24.dp,
+            modifier = Modifier
+                .widthIn(max = 860.dp)
+                .fillMaxWidth(0.86f)
+                .fillMaxHeight(0.92f)
+                .border(
+                    1.dp,
+                    deskTheme.textSecondary.copy(alpha = 0.18f),
+                    RoundedCornerShape(40.dp)
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .imePadding()
+                    .padding(horizontal = 32.dp, vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("今日任务", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "连续打卡 $streakDays 天 🔥",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = deskTheme.accent
+                        )
+                        IconButton(onClick = onClose) {
+                            Icon(Icons.Default.Close, contentDescription = "关闭今日任务", tint = deskTheme.textSecondary)
+                        }
+                    }
+                }
+
+                // 进度条
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .background(deskTheme.textSecondary.copy(alpha = 0.18f), RoundedCornerShape(50)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (tasks.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .fillMaxWidth(doneCount.toFloat() / tasks.size.toFloat())
+                                .fillMaxHeight()
+                                .background(deskTheme.accent, RoundedCornerShape(50))
+                        )
+                    }
+                    Text(
+                        if (tasks.isEmpty()) "还没有任务，点下面添加" else "已完成 $doneCount / ${tasks.size}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = deskTheme.textPrimary
+                    )
+                }
+
+                if (allDone) {
+                    Surface(
+                        shape = RoundedCornerShape(28.dp),
+                        color = deskTheme.accent.copy(alpha = 0.18f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, deskTheme.accent.copy(alpha = 0.45f), RoundedCornerShape(28.dp))
+                    ) {
+                        Text(
+                            "🎆 今日任务全部完成，太棒了！连续打卡 $streakDays 天",
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = deskTheme.textPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    tasks.forEach { task ->
+                        val done = task.isDoneToday(today)
+                        val running = runningTaskId == task.id && timerState != null && !timerState.isFinished
+                        Surface(
+                            shape = RoundedCornerShape(28.dp),
+                            color = deskTheme.surface.copy(alpha = 0.55f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    deskTheme.textSecondary.copy(alpha = 0.16f),
+                                    RoundedCornerShape(28.dp)
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                // 打勾圆圈
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .background(
+                                            if (done) deskTheme.accent else Color.Transparent,
+                                            CircleShape
+                                        )
+                                        .border(2.dp, deskTheme.accent, CircleShape)
+                                        .clickable { onToggleDone(task) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (done) {
+                                        Text("✓", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = accentContent)
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        task.name,
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (done) deskTheme.textSecondary else deskTheme.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "${task.category} · ${task.minutes}分钟${if (task.repeatDaily) " · 每天" else ""}",
+                                        fontSize = 13.sp,
+                                        color = deskTheme.textSecondary
+                                    )
+                                }
+                                if (!done) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = if (running) deskTheme.surface.copy(alpha = 0.5f) else deskTheme.accent,
+                                        modifier = Modifier
+                                            .border(
+                                                1.dp,
+                                                deskTheme.accent.copy(alpha = 0.6f),
+                                                RoundedCornerShape(50)
+                                            )
+                                            .clickable(enabled = !running) { onStartTask(task) }
+                                    ) {
+                                        Text(
+                                            if (running) timerState!!.formattedRemaining() else "开始",
+                                            modifier = Modifier.padding(horizontal = 22.dp, vertical = 9.dp),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (running) deskTheme.accent else accentContent
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = { onDeleteTask(task) }, modifier = Modifier.size(36.dp)) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "删除任务",
+                                        tint = deskTheme.textSecondary.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = deskTheme.accent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showNewTask = true }
+                ) {
+                    Text(
+                        "＋ 添加任务",
+                        modifier = Modifier.padding(vertical = 14.dp),
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentContent,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        if (showNewTask) {
+            NewTaskDialog(
+                deskTheme = deskTheme,
+                accentContent = accentContent,
+                onDismiss = { showNewTask = false },
+                onConfirm = { name, category, minutes, repeat ->
+                    onAddTask(name, category, minutes, repeat)
+                    showNewTask = false
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun NewTaskDialog(
+    deskTheme: DeskTheme,
+    accentContent: Color,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, category: String, minutes: Int, repeatDaily: Boolean) -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("学习") }
+    var minutesChoice by remember { mutableStateOf(25) } // -1 = 自定义
+    var customMinutes by remember { mutableStateOf("") }
+    var repeatDaily by remember { mutableStateOf(true) }
+    val minutes = if (minutesChoice > 0) minutesChoice else (customMinutes.toIntOrNull() ?: 0)
+    val valid = name.isNotBlank() && minutes > 0
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(deskTheme.bgBottom.copy(alpha = 0.5f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onDismiss() },
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(40.dp),
+            color = deskTheme.surface.copy(alpha = 0.96f),
+            shadowElevation = 24.dp,
+            modifier = Modifier
+                .widthIn(max = 640.dp)
+                .fillMaxWidth(0.8f)
+                .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.18f), RoundedCornerShape(40.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { }
+        ) {
+            Column(
+                modifier = Modifier
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 32.dp, vertical = 26.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("新建任务", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "关闭新建任务", tint = deskTheme.textSecondary)
+                    }
+                }
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(24) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(24.dp),
+                    placeholder = { Text("任务名称，如 看书", color = deskTheme.textSecondary.copy(alpha = 0.7f)) },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = deskTheme.textPrimary,
+                        unfocusedTextColor = deskTheme.textPrimary,
+                        focusedContainerColor = deskTheme.surface.copy(alpha = 0.55f),
+                        unfocusedContainerColor = deskTheme.surface.copy(alpha = 0.55f),
+                        focusedBorderColor = deskTheme.accent,
+                        unfocusedBorderColor = deskTheme.textSecondary.copy(alpha = 0.35f),
+                        cursorColor = deskTheme.accent
+                    )
+                )
+                Text("分类", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DailyTaskManager.CATEGORIES.forEach { cat ->
+                        val selected = category == cat
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) deskTheme.accent else deskTheme.accent.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .border(1.dp, deskTheme.accent.copy(alpha = 0.4f), RoundedCornerShape(50))
+                                .clickable { category = cat }
+                        ) {
+                            Text(
+                                cat,
+                                modifier = Modifier.padding(vertical = 11.dp),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) accentContent else deskTheme.textPrimary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+                Text("时长", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    listOf(10, 20, 25, 30, -1).forEach { choice ->
+                        val selected = minutesChoice == choice
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) deskTheme.accent else deskTheme.accent.copy(alpha = 0.14f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .border(1.dp, deskTheme.accent.copy(alpha = 0.4f), RoundedCornerShape(50))
+                                .clickable { minutesChoice = choice }
+                        ) {
+                            Text(
+                                if (choice > 0) "${choice}分" else "自定义",
+                                modifier = Modifier.padding(vertical = 11.dp),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) accentContent else deskTheme.textPrimary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+                if (minutesChoice < 0) {
+                    OutlinedTextField(
+                        value = customMinutes,
+                        onValueChange = { customMinutes = it.filter { c -> c.isDigit() }.take(3) },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        shape = RoundedCornerShape(24.dp),
+                        placeholder = { Text("自定义分钟数", color = deskTheme.textSecondary.copy(alpha = 0.7f)) },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
+                        ),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = deskTheme.textPrimary,
+                            unfocusedTextColor = deskTheme.textPrimary,
+                            focusedContainerColor = deskTheme.surface.copy(alpha = 0.55f),
+                            unfocusedContainerColor = deskTheme.surface.copy(alpha = 0.55f),
+                            focusedBorderColor = deskTheme.accent,
+                            unfocusedBorderColor = deskTheme.textSecondary.copy(alpha = 0.35f),
+                            cursorColor = deskTheme.accent
+                        )
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("每天重复", fontSize = 16.sp, color = deskTheme.textPrimary)
+                    // 自绘开关，避免引入额外组件样式差异
+                    Box(
+                        modifier = Modifier
+                            .width(58.dp)
+                            .height(32.dp)
+                            .background(
+                                if (repeatDaily) deskTheme.accent
+                                else deskTheme.textSecondary.copy(alpha = 0.35f),
+                                RoundedCornerShape(50)
+                            )
+                            .clickable { repeatDaily = !repeatDaily }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .align(if (repeatDaily) Alignment.CenterEnd else Alignment.CenterStart)
+                                .padding(horizontal = 3.dp)
+                                .size(26.dp)
+                                .background(deskTheme.surface, CircleShape)
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = deskTheme.accent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .alpha(if (valid) 1f else 0.45f)
+                        .clickable(enabled = valid) {
+                            onConfirm(name.trim(), category, minutes, repeatDaily)
+                        }
+                ) {
+                    Text(
+                        "添加任务",
+                        modifier = Modifier.padding(vertical = 15.dp),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentContent,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
         }
     }
 }
