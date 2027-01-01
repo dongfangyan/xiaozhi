@@ -47,6 +47,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.android.components.ActivityComponent
 import info.dourok.voicebot.data.FormRepository
+import info.dourok.voicebot.device.DailyTaskManager
 import info.dourok.voicebot.ui.ActivationScreen
 import info.dourok.voicebot.ui.ChatScreen
 import android.content.Intent
@@ -108,6 +109,9 @@ class MainActivity : ComponentActivity() {
         if (target == "literacy") {
             LiteracyState.openFlow.value = true
         }
+        if (target == "tasks") {
+            DailyTaskManager.panelOpenFlow.value = true
+        }
     }
 }
 
@@ -123,6 +127,10 @@ fun AppNavigation(initialTarget: String? = null) {
             "voice" -> navController.navigate("chat") { launchSingleTop = true }
             "literacy" -> {
                 LiteracyState.openFlow.value = true
+                navController.navigate("chat") { launchSingleTop = true }
+            }
+            "tasks" -> {
+                DailyTaskManager.panelOpenFlow.value = true
                 navController.navigate("chat") { launchSingleTop = true }
             }
             "ir" -> navController.navigate("ir") { launchSingleTop = true }
