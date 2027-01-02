@@ -424,7 +424,7 @@ fun ChatScreen(
         }
     }
 
-    val isLandscapeWide = LocalConfiguration.current.screenWidthDp >= 900
+    val isLandscapeWide = LocalConfiguration.current.screenWidthDp > LocalConfiguration.current.screenHeightDp
     val todayKey = lastLoadedDate
     val taskDoneCount = dailyTasks.count { it.isDoneToday(todayKey) }
     val taskTotalCount = dailyTasks.size
@@ -2666,9 +2666,9 @@ private fun DeskDockView(
                 },
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.fillMaxWidth().height(90.dp).align(Alignment.BottomCenter)) {
+            Canvas(modifier = Modifier.width(340.dp).height(56.dp).align(Alignment.BottomCenter)) {
                 drawOval(
-                    color = deskTheme.accent.copy(alpha = 0.28f),
+                    color = deskTheme.accent.copy(alpha = 0.16f),
                     topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.18f, size.height * 0.25f),
                     size = androidx.compose.ui.geometry.Size(size.width * 0.64f, size.height * 0.55f)
                 )
@@ -2688,7 +2688,7 @@ private fun DeskDockView(
                         useLoop = useIdleLoop && petEmotion == null
                     )
                     PaofuFace(
-                        modifier = Modifier.scale(1.25f),
+                        modifier = Modifier.scale(1.45f),
                         emotion = emotion,
                         deviceState = deviceState,
                         externalFile = extFile,
