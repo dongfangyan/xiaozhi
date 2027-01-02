@@ -825,7 +825,7 @@ fun ChatScreen(
         }
 
         // 主页「当前任务」透明悬浮卡（横屏宽屏可自由拖动，位置自动记住；点 × 关闭）
-        if (deskMode && isLandscapeWide && showHomeTaskCard) {
+        if (false && deskMode && isLandscapeWide && showHomeTaskCard) { // 左栏已有今日任务卡，不再叠悬浮卡
             HomeTaskFloatingCard(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
@@ -866,12 +866,15 @@ fun ChatScreen(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(start = 16.dp, top = 72.dp)
-                    .width(230.dp)
-                    .background(deskTheme.surface.copy(alpha = 0.5f), RoundedCornerShape(28.dp))
-                    .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.18f), RoundedCornerShape(28.dp))
+                    .width(240.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+              Column(
+                modifier = Modifier.fillMaxWidth()
+                    .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+              ) {
                 Text(clockText, fontSize = 52.sp, fontWeight = FontWeight.Light, color = deskTheme.textPrimary)
                 Text(dateText, fontSize = 16.sp, color = deskTheme.textSecondary)
                 if (weatherSnap != null) {
@@ -888,7 +891,20 @@ fun ChatScreen(
                         Text("湿度 ${weatherSnap.humidity}% · 空气清新", fontSize = 13.sp, color = deskTheme.textSecondary)
                     }
                 }
-                Text("今日任务 $taskDoneCount/$taskTotalCount", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+              }
+              Column(
+                modifier = Modifier.fillMaxWidth()
+                    .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+              ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("📋 今日任务", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                    Surface(shape = RoundedCornerShape(50), color = deskTheme.accent.copy(alpha = 0.18f)) {
+                        Text("$taskDoneCount/$taskTotalCount", fontSize = 13.sp, color = deskTheme.accent,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                    }
+                }
                 Box(
                     Modifier.fillMaxWidth().height(8.dp)
                         .background(deskTheme.textSecondary.copy(alpha = 0.25f), RoundedCornerShape(50))
@@ -915,6 +931,12 @@ fun ChatScreen(
                         )
                     }
                 }
+                Text(
+                    "查看全部任务 ›",
+                    fontSize = 14.sp, color = deskTheme.accent,
+                    modifier = Modifier.clickable { openTasksPanel() }.padding(top = 4.dp)
+                )
+              }
             }
         }
 
