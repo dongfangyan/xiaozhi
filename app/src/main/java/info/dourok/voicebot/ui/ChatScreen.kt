@@ -503,8 +503,38 @@ fun ChatScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
+                // 左上标题（UI稿：AI桌宠 / 米苏小屋）
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(
+                        modifier = Modifier.size(42.dp)
+                            .background(deskTheme.accent.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
+                            .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) { Text("🐾", fontSize = 20.sp) }
+                    Column {
+                        Text(
+                            if (deskThemeName == "BLACK_GOLD") "米苏小屋" else "AI 桌宠",
+                            fontSize = 19.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary
+                        )
+                        Text(
+                            if (deskThemeName == "BLACK_GOLD") "MISU HOME" else "AI DESK COMPANION",
+                            fontSize = 9.sp, color = deskTheme.textSecondary
+                        )
+                    }
+                    Surface(shape = RoundedCornerShape(50), color = deskTheme.surface.copy(alpha = 0.6f)) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(Modifier.size(8.dp).background(if (isDisconnected) Color(0xFFD9534F) else Color(0xFF2FBF8F), CircleShape))
+                            Text(if (isDisconnected) "未连接" else "已连接", fontSize = 13.sp, color = deskTheme.textPrimary)
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // 定稿顶部切换：矢量|角色、亮色|暗色|自动（老功能入口不变）
                 SegmentedToggle(
                     options = listOf("矢量", "角色"),
@@ -546,6 +576,7 @@ fun ChatScreen(
                         tint = deskTheme.textPrimary,
                         modifier = Modifier.size(30.dp)
                     )
+                }
                 }
             }
 
@@ -814,6 +845,18 @@ fun ChatScreen(
                     )
                 }
                 Text("今日任务 $taskDoneCount/$taskTotalCount", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                dailyTasks.take(5).forEach { task ->
+                    val done = task.isDoneToday(todayKey)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (done) "☑" else "☐", fontSize = 16.sp, color = if (done) deskTheme.accent else deskTheme.textSecondary)
+                        Text(
+                            task.title,
+                            fontSize = 14.sp,
+                            color = if (done) deskTheme.textSecondary else deskTheme.textPrimary,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
 
@@ -2581,6 +2624,17 @@ private fun DeskDockView(
             }
         }
 
+        // 角色名 + 标语（UI稿角色下方）
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                externalPack?.label ?: "小智",
+                fontSize = 28.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary
+            )
+            Text(
+                "今天也一起加油吧~",
+                fontSize = 13.sp, color = deskTheme.textSecondary
+            )
+        }
         // 状态 + 情绪/场景胶囊
         val isWebpMode = externalPack != null
         val displayEmotion = petEmotion ?: emotion
