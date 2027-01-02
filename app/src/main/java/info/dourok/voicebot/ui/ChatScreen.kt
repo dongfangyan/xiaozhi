@@ -768,7 +768,7 @@ fun ChatScreen(
                                     ),
                                     CircleShape
                                 )
-                                .border(2.dp, Color.White.copy(alpha = 0.55f), CircleShape)
+
                         ) {
                             Icon(btnIcon, contentDescription = btnLabel, tint = Color.White)
                         }
@@ -795,7 +795,7 @@ fun ChatScreen(
                                     if (showMore) deskTheme.accent else deskTheme.textSecondary.copy(alpha = 0.35f),
                                     CircleShape
                                 )
-                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
+
                         ) {
                             Icon(
                                 Icons.Default.MoreHoriz,
@@ -1361,8 +1361,7 @@ private fun DockItem(
         Box(
             modifier = Modifier
                 .size(48.dp)
-                .background(circleColor.copy(alpha = if (selected) 1f else 0.85f), CircleShape)
-                .border(if (selected) 2.dp else 0.dp, Color.White.copy(alpha = 0.8f), CircleShape),
+                .background(circleColor.copy(alpha = if (selected) 1f else 0.85f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(24.dp))
@@ -1378,7 +1377,6 @@ private fun MoreRow(title: String, value: String, deskTheme: DeskTheme, onClick:
             .fillMaxWidth()
             .padding(vertical = 4.dp)
             .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2378,7 +2376,6 @@ private fun SegmentedToggle(
     Row(
         modifier = Modifier
             .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.18f), RoundedCornerShape(50))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
@@ -2744,7 +2741,6 @@ private fun DeskDockView(
                         shape = RoundedCornerShape(50),
                         color = deskTheme.surface.copy(alpha = 0.65f),
                         modifier = Modifier
-                            .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(50))
                             .clickable {
                                 petEmotion = emo
                                 petHint = if (emo == "loving") "贴贴~ 最喜欢你啦" else "哈哈好痒呀！"
