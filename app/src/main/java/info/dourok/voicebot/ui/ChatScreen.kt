@@ -1,6 +1,8 @@
 package info.dourok.voicebot.ui
 
 import android.app.Activity
+import android.icu.util.ChineseCalendar
+import android.os.Build
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.Image
@@ -38,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -99,6 +102,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -108,10 +112,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Calendar
 import kotlin.math.roundToInt
 import androidx.hilt.navigation.compose.hiltViewModel
 import info.dourok.voicebot.device.DailyTask
@@ -407,6 +413,7 @@ fun ChatScreen(
     var showMore by remember { mutableStateOf(false) }
     var showWeather by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
+    var showRolePanel by remember { mutableStateOf(false) }
     // 每日任务：面板开关走 DailyTaskManager.panelOpenFlow，小组件点击也能打开
     val showTasks by DailyTaskManager.panelOpenFlow.collectAsState()
     val dailyTasks by DailyTaskManager.tasksFlow.collectAsState()
@@ -431,10 +438,18 @@ fun ChatScreen(
     val activeTask = dailyTasks.firstOrNull { it.id == runningTaskId }
         ?: dailyTasks.firstOrNull { !it.isDoneToday(todayKey) }
     val isTaskTimerRunning = runningTaskId != null && timerState != null && !timerState!!.isFinished
+    val openWeatherPanel = {
+        showMore = false
+        showTimer = false
+        showRolePanel = false
+        DailyTaskManager.panelOpenFlow.value = false
+        showWeather = true
+    }
     val openTasksPanel = {
         showMore = false
         showWeather = false
         showTimer = false
+        showRolePanel = false
         DailyTaskManager.ensureLoaded(context)
         DailyTaskManager.panelOpenFlow.value = true
     }
@@ -489,12 +504,12 @@ fun ChatScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(deskTheme.bgTop, deskTheme.bgBottom)))
-            // 侧边条（更多/天气）打开时，点条外空白处关闭；表情区/Dock 等可点击子元素优先响应，不被挡住
+            // 侧边条（更多/天气/定时/角色）打开时，点条外空白处关闭；表情区/Dock 等可点击子元素优先响应，不被挡住
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                enabled = showMore || showWeather || showTimer
-            ) { showMore = false; showWeather = false; showTimer = false }
+                enabled = showMore || showWeather || showTimer || showRolePanel
+            ) { showMore = false; showWeather = false; showTimer = false; showRolePanel = false }
     ) {
         // UI稿背景装饰：暗色星光 / 亮色云朵光点
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -544,14 +559,18 @@ fun ChatScreen(
                             fontSize = 9.sp, color = deskTheme.textSecondary
                         )
                     }
-                    Surface(shape = RoundedCornerShape(50), color = deskTheme.surface.copy(alpha = 0.6f)) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = deskTheme.surface.copy(alpha = 0.6f),
+                        modifier = Modifier.clickable(enabled = isDisconnected) { viewModel.reconnectNow() }
+                    ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Box(Modifier.size(8.dp).background(if (isDisconnected) Color(0xFFD9534F) else Color(0xFF2FBF8F), CircleShape))
-                            Text(if (isDisconnected) "未连接" else "已连接", fontSize = 13.sp, color = deskTheme.textPrimary)
+                            Text(if (isDisconnected) "未连接 · 重连" else "已连接", fontSize = 13.sp, color = deskTheme.textPrimary)
                         }
                     }
                 }
@@ -621,12 +640,12 @@ fun ChatScreen(
                     nowPlayingTitle = playbackState.currentTrack?.title,
                     isMusicPlaying = playbackState.isPlaying,
                     onOpenMusic = onOpenMusic,
-                    onTapWeather = { showMore = false; showTimer = false; DailyTaskManager.panelOpenFlow.value = false; showWeather = true },
+                    onTapWeather = { openWeatherPanel() },
                     onTapClock = { viewModel.announceTimeLocally() },
                     onTapEmoji = { viewModel.toggleChatState() },
                     onSwipeLeft = { viewModel.toggleFaceMode() },
                     onSwipeRight = { viewModel.cycleScene() },
-                    onSwipeUp = { showMore = true },
+                    onSwipeUp = { showWeather = false; showTimer = false; showRolePanel = false; showMore = true },
                     onSwipeDown = { DevicePowerController.screenSleepFlow.value = true },
                     onDoubleTapFace = { viewModel.previewNextEmotion() },
                     onExpandDialogue = { viewModel.toggleDeskMode() },
@@ -756,16 +775,13 @@ fun ChatScreen(
                 DeviceState.SPEAKING -> Icons.Default.Stop
                 else -> Icons.Default.MicOff
             }
-            Surface(
-                shape = RoundedCornerShape(36.dp),
-                color = deskTheme.surface.copy(alpha = 0.62f),
-                shadowElevation = 16.dp,
+            Box(
                 modifier = Modifier
                     .widthIn(max = 860.dp).fillMaxWidth().padding(vertical = 8.dp)
-                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(36.dp))
+                    .frostedGlass(deskTheme, RoundedCornerShape(36.dp))
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
@@ -803,7 +819,7 @@ fun ChatScreen(
                     // 更多：accent 圆底 ···，点开右侧 240dp 毛玻璃条
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
-                            onClick = { showWeather = false; showTimer = false; DailyTaskManager.panelOpenFlow.value = false; showMore = !showMore },
+                            onClick = { showWeather = false; showTimer = false; showRolePanel = false; DailyTaskManager.panelOpenFlow.value = false; showMore = !showMore },
                             modifier = Modifier.size(48.dp)
                                 .background(
                                     if (showMore) deskTheme.accent else deskTheme.textSecondary.copy(alpha = 0.35f),
@@ -824,160 +840,102 @@ fun ChatScreen(
             }
         }
 
-        // 主页「当前任务」透明悬浮卡（横屏宽屏可自由拖动，位置自动记住；点 × 关闭）
-        if (deskMode && isLandscapeWide && showHomeTaskCard) {
-            HomeTaskFloatingCard(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(start = 16.dp, top = 310.dp)
-                    .offset { IntOffset(taskOffsetX.roundToInt(), taskOffsetY.roundToInt()) }
-                    .pointerInput(maxTaskOffsetX, maxTaskHalfY) {
-                        detectDragGestures(
-                            onDragEnd = {
-                                context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-                                    .edit()
-                                    .putFloat("home_task_offset_x", taskOffsetX)
-                                    .putFloat("home_task_offset_y", taskOffsetY)
-                                    .apply()
-                            }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            taskOffsetX = (taskOffsetX + dragAmount.x).coerceIn(0f, maxTaskOffsetX)
-                            taskOffsetY = (taskOffsetY + dragAmount.y).coerceIn(-maxTaskHalfY, maxTaskHalfY)
-                        }
-                    },
-                deskTheme = deskTheme,
-                doneCount = taskDoneCount,
-                totalCount = taskTotalCount,
-                streakDays = taskStreak,
-                activeTask = activeTask,
-                timerState = if (isTaskTimerRunning) timerState else null,
-                onOpenPanel = openTasksPanel,
-                onStart = startActiveTask,
-                onComplete = completeActiveTask,
-                onCancelTimer = cancelActiveTask,
-                onDismiss = { setShowHomeTaskCard(false) }
-            )
-        }
-
-        // 横屏三栏左栏：时钟+天气信息卡（对齐UI稿左栏）
+        // 横屏三栏左栏：时钟+天气信息卡 + 今日任务卡（对齐慕思 UI 稿，毛玻璃无重叠）
         if (deskMode && isLandscapeWide) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 16.dp, top = 72.dp)
-                    .width(240.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(start = 16.dp, top = 60.dp)
+                    .width(248.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-              Column(
-                modifier = Modifier.fillMaxWidth()
-                    .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-              ) {
-                Text(clockText, fontSize = 56.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
-                Text(dateText, fontSize = 16.sp, color = deskTheme.textSecondary)
-                Box(Modifier.fillMaxWidth().height(1.dp).background(deskTheme.textSecondary.copy(alpha = 0.2f)))
-                val ws = weatherSnap
-                if (ws != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(
-                            when (ws.scene) { "snow" -> "❄️"; "rain" -> "🌧️"; "sunny" -> "☀️"; else -> "☁️" },
-                            fontSize = 34.sp
-                        )
-                        Column {
-                            Text("${ws.tempC}°", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
-                            Text(ws.label, fontSize = 14.sp, color = deskTheme.textSecondary)
-                        }
-                    }
-                    Text(
-                        "↑${ws.maxTempC}° / ↓${ws.minTempC}°" +
-                            if (ws.humidity.isNotBlank()) " · 湿度 ${ws.humidity}%" else "",
-                        fontSize = 13.sp, color = deskTheme.textSecondary
+                HomeWeatherAndClockCard(
+                    deskTheme = deskTheme,
+                    clockText = clockText,
+                    dateText = dateText,
+                    weatherSnap = weatherSnap,
+                    onTapClock = { viewModel.announceTimeLocally() },
+                    onTapWeather = { openWeatherPanel() }
+                )
+                if (showHomeTaskCard) {
+                    HomeDailyTasksCard(
+                        deskTheme = deskTheme,
+                        tasks = dailyTasks,
+                        todayKey = todayKey,
+                        doneCount = taskDoneCount,
+                        totalCount = taskTotalCount,
+                        onToggleTask = { task ->
+                            val allDone = DailyTaskManager.toggleDone(context, task.id)
+                            XiaozhiWidgetProvider.refreshAll(context)
+                            if (allDone) SceneAutoDetector.setMcpScene("newyear", "今日任务全部完成")
+                        },
+                        onOpenAll = openTasksPanel
                     )
-                    if (ws.area.isNotBlank()) {
-                        Surface(shape = RoundedCornerShape(50), color = deskTheme.accent.copy(alpha = 0.15f)) {
-                            Text("📍 ${ws.area}", fontSize = 13.sp, color = deskTheme.accent,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
-                        }
-                    }
                 }
-              }
             }
         }
 
-        // 右侧角色切换栏（定稿横竖屏）：五兄弟固定席位，导入角色包后可切换，未导入置灰
-        if (deskMode && !showMore) {
-            val five = listOf("米苏" to "酷酷绅士", "米橙" to "活泼开朗", "慕思" to "安静陪伴", "泡芙" to "奶软贪吃", "米糕" to "呆萌晚安")
-            Column(
+        // 右侧角色切换：默认收起为贴边小标签，点击后展开完整「切换角色 · 5」卡片
+        val fiveRoles = remember {
+            listOf(
+                Triple("米苏", "温柔 · 治愈", "酷酷绅士"),
+                Triple("米橙", "活泼 · 开朗", "活泼开朗"),
+                Triple("慕思", "安静 · 陪伴", "安静陪伴"),
+                Triple("泡芙", "奶软 · 贪吃", "奶软贪吃"),
+                Triple("米糕", "呆萌 · 晚安", "呆萌晚安")
+            )
+        }
+        val currentRolePair = remember(externalPacks, faceMode) {
+            fiveRoles.firstOrNull { (name, _, _) ->
+                val pack = externalPacks.firstOrNull { it.label.contains(name) || it.id.contains(name, ignoreCase = true) }
+                    ?: if (name == "泡芙") externalPacks.firstOrNull() else null
+                pack != null && faceMode == "EXT:${pack.id}"
+            }
+        }
+        val collapsedRolePack = remember(activeExternalPack, currentRolePair, externalPacks) {
+            activeExternalPack ?: currentRolePair?.let { (name, _, _) ->
+                externalPacks.firstOrNull { it.label.contains(name) || it.id.contains(name, ignoreCase = true) }
+            }
+        }
+        val collapsedRoleName = currentRolePair?.first ?: activeExternalPack?.label?.take(2) ?: "角色"
+
+        if (deskMode && !showRolePanel && !showMore && !showWeather && !showTimer && !showTasks) {
+            RoleSwitcherTab(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 10.dp)
-                    .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
-                    .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.18f), RoundedCornerShape(28.dp))
-                    .padding(vertical = 12.dp, horizontal = 10.dp).width(150.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                five.forEach { (name, subtitle) ->
-                    val pack = externalPacks.firstOrNull { it.label.contains(name) || it.id.contains(name, ignoreCase = true) }
-                        ?: if (name == "泡芙") externalPacks.firstOrNull() else null
-                    val selected = pack != null && faceMode == "EXT:${pack.id}"
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .background(
-                                    if (selected) deskTheme.accent.copy(alpha = 0.4f)
-                                    else deskTheme.surface.copy(alpha = if (pack != null) 0.65f else 0.3f),
-                                    CircleShape
-                                )
-                                .border(
-                                    if (selected) 2.dp else 1.dp,
-                                    if (selected) deskTheme.accent else deskTheme.textSecondary.copy(alpha = 0.25f),
-                                    CircleShape
-                                )
-                                .clickable(enabled = pack != null) {
-                                    if (pack != null) viewModel.setFaceMode("EXT:${pack.id}")
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            val avatarBmp = remember(pack?.id) {
-                                pack?.let {
-                                    runCatching {
-                                        val f = it.resolveFile("happy", DeviceState.IDLE, null, false)
-                                        BitmapFactory.decodeFile(f.absolutePath)
-                                    }.getOrNull()
-                                }
-                            }
-                            if (avatarBmp != null) {
-                                Image(
-                                    bitmap = avatarBmp.asImageBitmap(),
-                                    contentDescription = name,
-                                    modifier = Modifier.size(44.dp).clip(CircleShape),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
-                                Text(
-                                    name.take(1),
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (pack != null) deskTheme.textPrimary else deskTheme.textSecondary.copy(alpha = 0.45f)
-                                )
-                            }
-                        }
-                        Text(
-                            "$name · $subtitle",
-                            fontSize = 11.sp,
-                            color = when {
-                                selected -> deskTheme.accent
-                                pack != null -> deskTheme.textSecondary
-                                else -> deskTheme.textSecondary.copy(alpha = 0.45f)
-                            }
-                        )
-                    }
+                    .padding(end = 8.dp),
+                deskTheme = deskTheme,
+                roleName = collapsedRoleName,
+                rolePack = collapsedRolePack,
+                onClick = {
+                    showMore = false
+                    showWeather = false
+                    showTimer = false
+                    DailyTaskManager.panelOpenFlow.value = false
+                    showRolePanel = true
                 }
-            }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = deskMode && showRolePanel && !showMore && !showWeather && !showTimer && !showTasks,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp),
+            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+        ) {
+            RoleSwitcherPanel(
+                deskTheme = deskTheme,
+                roles = fiveRoles,
+                externalPacks = externalPacks,
+                faceMode = faceMode,
+                onSelectPack = { pack ->
+                    viewModel.setFaceMode("EXT:${pack.id}")
+                    showRolePanel = false
+                },
+                onClose = { showRolePanel = false }
+            )
         }
 
         // 更多：右侧滑入毛玻璃条，不遮挡左侧表情区与底部 Dock
@@ -1054,6 +1012,18 @@ fun ChatScreen(
                     }
                     MoreRow("屏幕", if (keepScreenOn) "常亮" else "息屏", deskTheme) { viewModel.toggleKeepScreenOn() }
                     MoreRow(
+                        "天气定位",
+                        run {
+                            val area = weatherSnap?.let { SceneAutoDetector.localizeAreaName(it.area) }.orEmpty()
+                            when {
+                                weatherCity.isNotBlank() -> weatherCity
+                                area.isNotBlank() -> area
+                                else -> "自动定位"
+                            }
+                        },
+                        deskTheme
+                    ) { openWeatherPanel() }
+                    MoreRow(
                         "定时",
                         when {
                             timerState == null -> "未设置"
@@ -1061,7 +1031,7 @@ fun ChatScreen(
                             else -> timerState!!.formattedRemaining()
                         },
                         deskTheme
-                    ) { showMore = false; showWeather = false; showTimer = true }
+                    ) { showMore = false; showWeather = false; showRolePanel = false; showTimer = true }
                     MoreRow(
                         "今日任务",
                         run {
@@ -1071,7 +1041,7 @@ fun ChatScreen(
                         },
                         deskTheme
                     ) {
-                        showMore = false; showWeather = false; showTimer = false
+                        showMore = false; showWeather = false; showTimer = false; showRolePanel = false
                         DailyTaskManager.ensureLoaded(context)
                         DailyTaskManager.panelOpenFlow.value = true
                     }
@@ -2492,8 +2462,8 @@ private fun DeskDockView(
         modifier = modifier
             .fillMaxWidth()
             .padding(
-                start = if (isCompactWidth) 0.dp else 250.dp,
-                end = if (isCompactWidth) 0.dp else 175.dp,
+                start = if (isCompactWidth) 0.dp else 264.dp,
+                end = if (isCompactWidth) 0.dp else 68.dp,
                 top = 4.dp, bottom = 4.dp
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -2955,6 +2925,754 @@ private fun Modifier.frostedGlass(
         .clip(shape)
         .background(fillBrush, shape)
         .border(width = 1.dp, brush = borderBrush, shape = shape)
+}
+
+private fun formatLunarDateText(): String {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return ""
+    return runCatching {
+        val lunar = ChineseCalendar()
+        val isLeap = lunar.get(ChineseCalendar.IS_LEAP_MONTH) == 1
+        val monthIdx = lunar.get(ChineseCalendar.MONTH) // 0..11
+        val day = lunar.get(ChineseCalendar.DAY_OF_MONTH) // 1..30
+        val months = arrayOf("正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊")
+        val nums = arrayOf("一", "二", "三", "四", "五", "六", "七", "八", "九", "十")
+        val dayStr = when {
+            day == 10 -> "初十"
+            day == 20 -> "二十"
+            day == 30 -> "三十"
+            day < 10 -> "初${nums[day - 1]}"
+            day < 20 -> "十${nums[day - 11]}"
+            else -> "廿${nums[day - 21]}"
+        }
+        val mStr = months.getOrElse(monthIdx) { "" }
+        "农历${if (isLeap) "闰" else ""}${mStr}月$dayStr"
+    }.getOrDefault("")
+}
+
+@Composable
+private fun HomeWeatherAndClockCard(
+    deskTheme: DeskTheme,
+    clockText: String,
+    dateText: String,
+    weatherSnap: WeatherSnapshot?,
+    onTapClock: () -> Unit,
+    onTapWeather: () -> Unit
+) {
+    val isLight = deskTheme == DeskTheme.SAKURA_FRESH
+    val shape = RoundedCornerShape(26.dp)
+    val lunarText = remember(dateText) { formatLunarDateText() }
+    val ws = weatherSnap
+    val zhLabel = remember(ws?.label, ws?.scene) {
+        ws?.let { SceneAutoDetector.localizeWeatherLabel(0, it.label, it.scene) }.orEmpty()
+    }
+    val zhArea = remember(ws?.area) {
+        ws?.let { SceneAutoDetector.localizeAreaName(it.area) }.orEmpty()
+    }
+    val wEmoji = when (ws?.scene) {
+        "snow" -> "❄️"
+        "rain" -> "🌧️"
+        "sunny" -> "☀️"
+        "haze" -> "🌫️"
+        else -> "☁️"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .frostedGlass(deskTheme, shape)
+    ) {
+        // 底部淡蓝山峦插画点缀（对齐慕思 UI 稿右下角远山层次）
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(84.dp)
+                .align(Alignment.BottomCenter)
+        ) {
+            val w = size.width
+            val h = size.height
+            val hill1 = Path().apply {
+                moveTo(w * 0.42f, h)
+                cubicTo(w * 0.56f, h * 0.35f, w * 0.72f, h * 0.25f, w * 0.88f, h * 0.62f)
+                lineTo(w, h * 0.48f)
+                lineTo(w, h)
+                close()
+            }
+            drawPath(
+                path = hill1,
+                color = if (isLight) Color(0xFF9AC8F5).copy(alpha = 0.26f)
+                else Color(0xFF4FB3E8).copy(alpha = 0.14f)
+            )
+            val hill2 = Path().apply {
+                moveTo(w * 0.58f, h)
+                cubicTo(w * 0.70f, h * 0.52f, w * 0.84f, h * 0.45f, w, h * 0.72f)
+                lineTo(w, h)
+                close()
+            }
+            drawPath(
+                path = hill2,
+                color = if (isLight) Color(0xFFB5D8FA).copy(alpha = 0.28f)
+                else Color(0xFF7EC8FF).copy(alpha = 0.12f)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onTapClock)
+                    .padding(vertical = 1.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = clockText,
+                    fontSize = 48.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-1).sp,
+                    lineHeight = 50.sp,
+                    color = if (isLight) Color(0xFF23304A) else deskTheme.textPrimary
+                )
+                Spacer(modifier = Modifier.height(1.dp))
+                Text(
+                    text = dateText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (isLight) Color(0xFF4B5873) else deskTheme.textPrimary.copy(alpha = 0.85f)
+                )
+                if (lunarText.isNotBlank()) {
+                    Text(
+                        text = "· $lunarText ·",
+                        fontSize = 11.sp,
+                        color = deskTheme.textSecondary.copy(alpha = 0.85f),
+                        modifier = Modifier.padding(top = 1.dp)
+                    )
+                }
+            }
+
+            // 精致爱心分割线：——— ♡ ———
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, deskTheme.accent.copy(alpha = 0.45f))
+                            )
+                        )
+                )
+                Text(
+                    text = "♥",
+                    fontSize = 10.sp,
+                    color = if (isLight) Color(0xFFF28CB1) else deskTheme.accent
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(deskTheme.accent.copy(alpha = 0.45f), Color.Transparent)
+                            )
+                        )
+                )
+            }
+
+            // 天气区域整块可点击，直接打开天气定位/设置面板
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onTapWeather)
+                    .padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (ws != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(wEmoji, fontSize = 34.sp)
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = if (ws.tempC.isNotBlank()) "${ws.tempC}°" else "--°",
+                                fontSize = 30.sp,
+                                fontWeight = FontWeight.Bold,
+                                lineHeight = 32.sp,
+                                color = if (isLight) Color(0xFF23304A) else deskTheme.textPrimary
+                            )
+                            Text(
+                                text = zhLabel,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = deskTheme.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            val rangeText = if (ws.maxTempC.isNotBlank() && ws.minTempC.isNotBlank()) {
+                                "↑${ws.maxTempC}° ↓${ws.minTempC}°"
+                            } else "点击刷新温度"
+                            Text(
+                                text = rangeText,
+                                fontSize = 11.sp,
+                                color = deskTheme.textSecondary
+                            )
+                            if (ws.humidity.isNotBlank()) {
+                                Text(
+                                    text = "湿度 ${ws.humidity}%",
+                                    fontSize = 11.sp,
+                                    color = deskTheme.textSecondary.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (isLight) Color.White.copy(alpha = 0.80f)
+                                    else deskTheme.accent.copy(alpha = 0.22f)
+                                )
+                                .border(
+                                    1.dp,
+                                    deskTheme.accent.copy(alpha = if (isLight) 0.28f else 0.4f),
+                                    RoundedCornerShape(50)
+                                )
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.LocationOn,
+                                contentDescription = "天气定位",
+                                tint = if (isLight) Color(0xFF4B9CE2) else deskTheme.accent,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = if (zhArea.isNotBlank()) zhArea else "设置定位",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isLight) Color(0xFF2D4B73) else deskTheme.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text("🌤", fontSize = 24.sp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            "点击设置天气定位 ›",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (isLight) Color(0xFF3E6396) else deskTheme.accent
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeDailyTasksCard(
+    deskTheme: DeskTheme,
+    tasks: List<DailyTask>,
+    todayKey: String,
+    doneCount: Int,
+    totalCount: Int,
+    onToggleTask: (DailyTask) -> Unit,
+    onOpenAll: () -> Unit
+) {
+    val isLight = deskTheme == DeskTheme.SAKURA_FRESH
+    val shape = RoundedCornerShape(26.dp)
+    val progress = if (totalCount > 0) (doneCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f) else 0f
+    val badgeBg = if (isLight) Color(0xFFFFE1EC) else deskTheme.accent.copy(alpha = 0.24f)
+    val badgeFg = if (isLight) Color(0xFFD95A85) else deskTheme.accent
+    val checkColor = if (isLight) Color(0xFFF27EA3) else deskTheme.accent
+    val barBrush = if (isLight) {
+        Brush.horizontalGradient(listOf(Color(0xFFFF8DB3), Color(0xFF7EC8FF)))
+    } else {
+        Brush.horizontalGradient(listOf(Color(0xFF4FB3E8), Color(0xFFA08CFF)))
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .frostedGlass(deskTheme, shape)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            // 顶部标题栏：小图标 + 今日任务 + 进度胶囊
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenAll),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    if (isLight) listOf(Color(0xFFFFE4ED), Color(0xFFE7F2FF))
+                                    else listOf(Color(0xFF1F3B5C), Color(0xFF283E5C))
+                                ),
+                                RoundedCornerShape(8.dp)
+                            )
+                            .border(
+                                1.dp,
+                                if (isLight) Color.White.copy(alpha = 0.85f) else deskTheme.accent.copy(alpha = 0.3f),
+                                RoundedCornerShape(8.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("♥", fontSize = 11.sp, color = checkColor)
+                    }
+                    Text(
+                        text = "今日任务",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isLight) Color(0xFF23304A) else deskTheme.textPrimary
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .background(badgeBg, RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$doneCount/$totalCount",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = badgeFg
+                    )
+                }
+            }
+
+            // 粉→蓝渐变进度条 + 进度端点爱心滑块
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(16.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                val trackW = maxWidth
+                val thumbSize = 14.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(7.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(deskTheme.textSecondary.copy(alpha = if (isLight) 0.14f else 0.24f))
+                ) {
+                    if (progress > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(progress)
+                                .fillMaxHeight()
+                                .background(barBrush, RoundedCornerShape(50))
+                        )
+                    }
+                }
+                val thumbOffset = ((trackW - thumbSize) * progress).coerceAtLeast(0.dp)
+                Box(
+                    modifier = Modifier
+                        .offset(x = thumbOffset)
+                        .size(thumbSize)
+                        .background(Color.White.copy(alpha = 0.95f), CircleShape)
+                        .border(1.dp, checkColor.copy(alpha = 0.55f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("♥", fontSize = 8.sp, color = checkColor, lineHeight = 8.sp)
+                }
+            }
+
+            // 最多展示 5 条任务，点击圆圈可直接打勾/取消
+            val displayTasks = tasks.take(5)
+            if (displayTasks.isEmpty()) {
+                Text(
+                    text = "暂无任务，点击下方新建 ›",
+                    fontSize = 12.sp,
+                    color = deskTheme.textSecondary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenAll)
+                        .padding(vertical = 8.dp),
+                    textAlign = TextAlign.Center
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    displayTasks.forEach { task ->
+                        val done = task.isDoneToday(todayKey)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onToggleTask(task) }
+                                .padding(vertical = 3.dp, horizontal = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(9.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .background(
+                                        if (done) checkColor else Color.Transparent,
+                                        CircleShape
+                                    )
+                                    .border(
+                                        width = if (done) 0.dp else 1.5.dp,
+                                        color = if (done) Color.Transparent
+                                        else deskTheme.textSecondary.copy(alpha = 0.42f),
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (done) {
+                                    Text(
+                                        text = "✓",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        lineHeight = 11.sp
+                                    )
+                                }
+                            }
+                            Text(
+                                text = task.name,
+                                fontSize = 13.sp,
+                                fontWeight = if (done) FontWeight.Normal else FontWeight.Medium,
+                                color = if (done) deskTheme.textSecondary.copy(alpha = 0.72f)
+                                else if (isLight) Color(0xFF2B3852) else deskTheme.textPrimary,
+                                textDecoration = if (done) TextDecoration.LineThrough else TextDecoration.None,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${task.minutes}分",
+                                fontSize = 11.sp,
+                                color = deskTheme.textSecondary.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(deskTheme.textSecondary.copy(alpha = 0.14f))
+            )
+
+            Text(
+                text = "查看全部任务 ›",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isLight) Color(0xFF4B5C78) else deskTheme.textSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onOpenAll)
+                    .padding(vertical = 1.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoleSwitcherTab(
+    modifier: Modifier = Modifier,
+    deskTheme: DeskTheme,
+    roleName: String,
+    rolePack: ExternalThemePack?,
+    onClick: () -> Unit
+) {
+    val isLight = deskTheme == DeskTheme.SAKURA_FRESH
+    val shape = RoundedCornerShape(22.dp)
+    val avatarBmp = remember(rolePack?.id) {
+        rolePack?.let {
+            runCatching {
+                val f = it.resolveFile("happy", DeviceState.IDLE, null, false)
+                BitmapFactory.decodeFile(f.absolutePath)
+            }.getOrNull()
+        }
+    }
+    Column(
+        modifier = modifier
+            .frostedGlass(deskTheme, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 7.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .background(deskTheme.accent.copy(alpha = 0.22f), CircleShape)
+                .border(1.5.dp, deskTheme.accent.copy(alpha = 0.65f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (avatarBmp != null) {
+                Image(
+                    bitmap = avatarBmp.asImageBitmap(),
+                    contentDescription = roleName,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Text(
+                    text = roleName.take(1),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = deskTheme.textPrimary
+                )
+            }
+        }
+        Text(
+            text = "‹ 角色",
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (isLight) Color(0xFF3E4E6B) else deskTheme.textSecondary
+        )
+    }
+}
+
+@Composable
+private fun RoleSwitcherPanel(
+    deskTheme: DeskTheme,
+    roles: List<Triple<String, String, String>>,
+    externalPacks: List<ExternalThemePack>,
+    faceMode: String,
+    onSelectPack: (ExternalThemePack) -> Unit,
+    onClose: () -> Unit
+) {
+    val isLight = deskTheme == DeskTheme.SAKURA_FRESH
+    val shape = RoundedCornerShape(26.dp)
+    Box(
+        modifier = Modifier
+            .width(214.dp)
+            .frostedGlass(deskTheme, shape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text("✨", fontSize = 13.sp)
+                    Text(
+                        text = "切换角色",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isLight) Color(0xFF23304A) else deskTheme.textPrimary
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "${roles.size}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = deskTheme.textSecondary
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onClose),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "收起角色列表",
+                            tint = deskTheme.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
+            roles.forEach { (name, mood, _) ->
+                val pack = externalPacks.firstOrNull { it.label.contains(name) || it.id.contains(name, ignoreCase = true) }
+                    ?: if (name == "泡芙") externalPacks.firstOrNull() else null
+                val selected = pack != null && faceMode == "EXT:${pack.id}"
+                val activeBorder = if (isLight) Color(0xFF6BB2F5) else deskTheme.accent
+                val rowBg = when {
+                    selected && isLight -> Brush.horizontalGradient(listOf(Color(0xFFE5F2FF), Color(0xFFF3F8FF)))
+                    selected -> Brush.horizontalGradient(listOf(deskTheme.accent.copy(alpha = 0.28f), deskTheme.accent.copy(alpha = 0.14f)))
+                    isLight -> Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.65f), Color.White.copy(alpha = 0.45f)))
+                    else -> Brush.horizontalGradient(listOf(Color.White.copy(alpha = 0.08f), Color.White.copy(alpha = 0.04f)))
+                }
+                val rowShape = RoundedCornerShape(18.dp)
+                val avatarBmp = remember(pack?.id) {
+                    pack?.let {
+                        runCatching {
+                            val f = it.resolveFile("happy", DeviceState.IDLE, null, false)
+                            BitmapFactory.decodeFile(f.absolutePath)
+                        }.getOrNull()
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(rowShape)
+                        .background(rowBg, rowShape)
+                        .border(
+                            width = if (selected) 1.5.dp else 1.dp,
+                            color = if (selected) activeBorder else deskTheme.textSecondary.copy(alpha = 0.14f),
+                            shape = rowShape
+                        )
+                        .clickable(enabled = pack != null) {
+                            if (pack != null) onSelectPack(pack)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(
+                                if (pack != null) Color.White.copy(alpha = if (isLight) 0.85f else 0.15f)
+                                else deskTheme.surface.copy(alpha = 0.35f),
+                                CircleShape
+                            )
+                            .border(
+                                1.dp,
+                                if (selected) activeBorder.copy(alpha = 0.7f)
+                                else deskTheme.textSecondary.copy(alpha = 0.18f),
+                                CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (avatarBmp != null) {
+                            Image(
+                                bitmap = avatarBmp.asImageBitmap(),
+                                contentDescription = name,
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Text(
+                                text = name.take(1),
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (pack != null) deskTheme.textPrimary
+                                else deskTheme.textSecondary.copy(alpha = 0.45f)
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = name,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = when {
+                                pack != null && isLight -> Color(0xFF23304A)
+                                pack != null -> deskTheme.textPrimary
+                                else -> deskTheme.textSecondary.copy(alpha = 0.45f)
+                            }
+                        )
+                        Text(
+                            text = if (pack != null) mood else "未导入",
+                            fontSize = 11.sp,
+                            color = if (pack != null) deskTheme.textSecondary
+                            else deskTheme.textSecondary.copy(alpha = 0.40f)
+                        )
+                    }
+
+                    if (selected) {
+                        Box(
+                            modifier = Modifier
+                                .background(
+                                    if (isLight) Color(0xFF67AEF5) else deskTheme.accent,
+                                    RoundedCornerShape(50)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "当前",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isLight) Color.White else Color(0xFF0A1B2E)
+                            )
+                        }
+                    } else if (pack != null) {
+                        Text(
+                            text = "›",
+                            fontSize = 16.sp,
+                            color = deskTheme.textSecondary.copy(alpha = 0.6f)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
