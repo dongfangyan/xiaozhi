@@ -414,17 +414,6 @@ fun ChatScreen(
     var showMore by remember { mutableStateOf(false) }
     var proactiveLevel by remember { mutableStateOf(context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).getString("proactive_level", "适中") ?: "适中") }
     var proactiveHint by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(proactiveLevel, weatherSnap?.label, taskTotalCount) {
-        if (proactiveLevel == "安静") { proactiveHint = null; return@LaunchedEffect }
-        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-        proactiveHint = when {
-            hour in 7..9 && weatherSnap != null -> "早上好，今天${weatherSnap.tempC}°${weatherSnap.label}，记得喝水哦"
-            weatherSnap?.scene == "rain" -> "外面下雨，出门记得带伞"
-            taskTotalCount > taskDoneCount && hour >= 20 -> "还有${taskTotalCount - taskDoneCount}个任务没完成，要一起收尾吗"
-            proactiveLevel == "活泼" -> "记得喝水，起来活动一下吧"
-            else -> null
-        }
-    }
     var showWeather by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
     var showRolePanel by remember { mutableStateOf(false) }
@@ -449,6 +438,18 @@ fun ChatScreen(
     val todayKey = lastLoadedDate
     val taskDoneCount = dailyTasks.count { it.isDoneToday(todayKey) }
     val taskTotalCount = dailyTasks.size
+    LaunchedEffect(proactiveLevel, weatherSnap?.label, taskTotalCount, taskDoneCount) {
+        if (proactiveLevel == "安静") { proactiveHint = null; return@LaunchedEffect }
+        val ws = weatherSnap
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        proactiveHint = when {
+            hour in 7..9 && ws != null -> "早上好，今天${ws.tempC}°${ws.label}，记得喝水哦"
+            ws?.scene == "rain" -> "外面下雨，出门记得带伞"
+            taskTotalCount > taskDoneCount && hour >= 20 -> "还有${taskTotalCount - taskDoneCount}个任务没完成，要一起收尾吗"
+            proactiveLevel == "活泼" -> "记得喝水，起来活动一下吧"
+            else -> null
+        }
+    }
     val activeTask = dailyTasks.firstOrNull { it.id == runningTaskId }
         ?: dailyTasks.firstOrNull { !it.isDoneToday(todayKey) }
     val isTaskTimerRunning = runningTaskId != null && timerState != null && !timerState!!.isFinished
@@ -886,6 +887,15 @@ fun ChatScreen(
                         onOpenAll = openTasksPanel
                     )
                 }
+            }
+        }
+
+        val hintText = proactiveHint
+        if (deskMode && hintText != null && !showMore) {
+            Surface(shape = RoundedCornerShape(22.dp), color = deskTheme.surface.copy(alpha = 0.88f),
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 84.dp)) {
+                Text("💬 $hintText", fontSize = 15.sp, color = deskTheme.textPrimary,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
             }
         }
 
