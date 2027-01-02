@@ -17,6 +17,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -101,9 +105,15 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -414,6 +424,7 @@ fun ChatScreen(
     var showMore by remember { mutableStateOf(false) }
     var proactiveLevel by remember { mutableStateOf(context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).getString("proactive_level", "适中") ?: "适中") }
     var proactiveHint by remember { mutableStateOf<String?>(null) }
+    var dismissedProactiveHint by remember { mutableStateOf<String?>(null) }
     var showWeather by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
     var showRolePanel by remember { mutableStateOf(false) }
@@ -891,11 +902,46 @@ fun ChatScreen(
         }
 
         val hintText = proactiveHint
-        if (deskMode && hintText != null && !showMore) {
-            Surface(shape = RoundedCornerShape(22.dp), color = deskTheme.surface.copy(alpha = 0.88f),
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 84.dp)) {
-                Text("💬 $hintText", fontSize = 15.sp, color = deskTheme.textPrimary,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
+        if (deskMode && hintText != null && hintText != dismissedProactiveHint &&
+            !showMore && !showWeather && !showTimer && !showRolePanel && !showTasks
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = if (isLandscapeWide) 84.dp else 248.dp,
+                        start = 16.dp,
+                        end = 16.dp
+                    )
+                    .widthIn(max = if (isLandscapeWide) 520.dp else 380.dp)
+                    .frostedGlass(deskTheme, RoundedCornerShape(22.dp))
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "💬 $hintText",
+                        fontSize = 14.sp,
+                        color = deskTheme.textPrimary,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable { dismissedProactiveHint = hintText },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "关闭提醒",
+                            tint = deskTheme.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -1028,6 +1074,7 @@ fun ChatScreen(
                     MoreRow("主题", deskTheme.label, deskTheme) { viewModel.toggleDeskTheme() }
                     MoreRow("主动关心", proactiveLevel, deskTheme) {
                         proactiveLevel = when (proactiveLevel) { "安静" -> "适中"; "适中" -> "活泼"; else -> "安静" }
+                        dismissedProactiveHint = null
                         context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).edit().putString("proactive_level", proactiveLevel).apply()
                     }
                     MoreRow("昼夜自动", if (autoDayNight) "开启(22-7点)" else "关闭", deskTheme) { viewModel.toggleAutoDayNight() }
@@ -2436,39 +2483,117 @@ private fun DeskDockView(
     onExpandDialogue: () -> Unit = {},
     onTapEmoji: () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "emoji_pulse")
-    val pulseTarget = when (deviceState) {
-        DeviceState.SPEAKING -> 1.10f
-        DeviceState.LISTENING -> 1.05f
-        else -> 1.02f
-    }
-    val pulseDuration = when (deviceState) {
-        DeviceState.SPEAKING -> 480
-        DeviceState.LISTENING -> 900
-        else -> 2200
-    }
-    val emojiScale by infiniteTransition.animateFloat(
+    val infiniteTransition = rememberInfiniteTransition(label = "live2d_pulse")
+    // 01 待机呼吸：2.8s 周期 Ease-In-Out，缩放 100% -> 103%，轻摆 ±2°（脚底为轴）
+    val idleBreath by infiniteTransition.animateFloat(
         initialValue = 1.0f,
-        targetValue = pulseTarget,
+        targetValue = 1.03f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = pulseDuration, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "emoji_scale"
+        label = "idle_breath"
     )
-    // 伪Live2D呼吸：待机慢呼吸+轻摆，说话快浮动，倾听歪头
-    val breathScale = emojiScale
-    val swayDeg by infiniteTransition.animateFloat(
-        initialValue = -1.2f, targetValue = 1.2f,
-        animationSpec = infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "sway"
+    val idleSwayDeg by infiniteTransition.animateFloat(
+        initialValue = -2f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2800, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "idle_sway"
     )
-    val headTilt = if (deviceState == DeviceState.LISTENING) -4f else swayDeg
-    val bounceDp by infiniteTransition.animateFloat(
-        initialValue = 0f, targetValue = if (deviceState == DeviceState.SPEAKING) -8f else -3f,
-        animationSpec = infiniteRepeatable(tween(if (deviceState == DeviceState.SPEAKING) 420 else 2200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "bounce"
+    // 02 说话口型：轻弹跳 4dp + 声纹节奏缩放
+    val speakWavePhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "speak_wave"
     )
+    val speakBounceDp by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = -4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "speak_bounce"
+    )
+    val speakRhythm by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "speak_rhythm"
+    )
+    // 03 倾听歪头：平滑歪头 ~8° + 耳部发光脉冲
+    val listenPulse by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "listen_pulse"
+    )
+    val targetTiltDeg = when (deviceState) {
+        DeviceState.LISTENING -> 8f
+        DeviceState.SPEAKING -> idleSwayDeg * 0.45f
+        else -> idleSwayDeg
+    }
+    val animatedTiltDeg by animateFloatAsState(
+        targetValue = targetTiltDeg,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "head_tilt"
+    )
+    val bounceDp = when (deviceState) {
+        DeviceState.SPEAKING -> speakBounceDp
+        DeviceState.LISTENING -> -1.5f * listenPulse
+        else -> 0f
+    }
+    val emojiScale = when (deviceState) {
+        DeviceState.SPEAKING -> 1.0f + 0.03f * speakRhythm
+        DeviceState.LISTENING -> 1.0f + 0.02f * listenPulse
+        else -> idleBreath
+    }
+    val liveScaleX = when (deviceState) {
+        DeviceState.SPEAKING -> 1.0f + 0.015f * speakRhythm
+        DeviceState.LISTENING -> 1.0f + 0.015f * listenPulse
+        else -> idleBreath
+    }
+    val liveScaleY = when (deviceState) {
+        DeviceState.SPEAKING -> 1.0f + 0.032f * speakRhythm
+        DeviceState.LISTENING -> 1.0f + 0.02f * listenPulse
+        else -> idleBreath
+    }
+    // 自然眨眼微节拍（每 3-4 秒轻颤一次，不频繁重载 WebP 防闪烁）
+    var blinkPulse by remember { mutableStateOf(false) }
+    LaunchedEffect(deviceState) {
+        if (deviceState != DeviceState.IDLE) {
+            blinkPulse = false
+            return@LaunchedEffect
+        }
+        while (true) {
+            delay((3200L..4200L).random())
+            blinkPulse = true
+            delay(130L)
+            blinkPulse = false
+        }
+    }
+    val blinkScaleY by animateFloatAsState(
+        targetValue = if (blinkPulse) 0.985f else 1f,
+        animationSpec = tween(durationMillis = 80, easing = FastOutSlowInEasing),
+        label = "blink_squash"
+    )
+    val stageDensity = LocalDensity.current
 
     var petEmotion by remember { mutableStateOf<String?>(null) }
     var petHint by remember { mutableStateOf<String?>(null) }
@@ -2676,17 +2801,82 @@ private fun DeskDockView(
                 },
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.width(340.dp).height(56.dp).align(Alignment.BottomCenter)) {
-                drawOval(
-                    color = deskTheme.accent.copy(alpha = 0.16f),
-                    topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.18f, size.height * 0.25f),
-                    size = androidx.compose.ui.geometry.Size(size.width * 0.64f, size.height * 0.55f)
-                )
-                drawOval(
-                    color = Color.White.copy(alpha = 0.18f),
-                    topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.3f, size.height * 0.38f),
-                    size = androidx.compose.ui.geometry.Size(size.width * 0.4f, size.height * 0.32f)
-                )
+            // 02 说话音波声纹弧 + 音符 / 03 倾听耳部发光与接收波纹
+            if (deviceState == DeviceState.SPEAKING || deviceState == DeviceState.LISTENING) {
+                Canvas(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(width = if (isCompactWidth) 320.dp else 410.dp, height = if (isCompactWidth) 260.dp else 310.dp)
+                ) {
+                    val cx = size.width * 0.72f
+                    val cy = if (deviceState == DeviceState.LISTENING) size.height * 0.38f else size.height * 0.34f
+                    if (deviceState == DeviceState.SPEAKING) {
+                        val arcColors = listOf(Color(0xFFFF8DB3), Color(0xFF7EC8FF), Color(0xFFB594FF))
+                        arcColors.forEachIndexed { idx, col ->
+                            val wave = (speakWavePhase + idx * 0.33f) % 1f
+                            val radius = (32f + wave * 68f) * density
+                            val alpha = (1f - wave).coerceIn(0f, 1f) * 0.72f
+                            drawArc(
+                                color = col.copy(alpha = alpha),
+                                startAngle = -42f,
+                                sweepAngle = 84f,
+                                useCenter = false,
+                                topLeft = Offset(cx - radius, cy - radius),
+                                size = Size(radius * 2f, radius * 2f),
+                                style = Stroke(width = (3.5f - idx * 0.6f) * density, cap = StrokeCap.Round)
+                            )
+                        }
+                    } else {
+                        // 倾听：耳朵处温暖发光晕 + 接收同心波纹
+                        val haloR = (26f + listenPulse * 14f) * density
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                listOf(
+                                    Color(0xFFFFE59E).copy(alpha = 0.55f + 0.25f * listenPulse),
+                                    Color(0xFFF6A8C8).copy(alpha = 0.22f * (1f - listenPulse * 0.3f)),
+                                    Color.Transparent
+                                ),
+                                center = Offset(cx, cy),
+                                radius = haloR
+                            ),
+                            radius = haloR,
+                            center = Offset(cx, cy)
+                        )
+                        listOf(0f, 0.5f).forEach { shift ->
+                            val ripple = (speakWavePhase * 0.65f + shift) % 1f
+                            val r = (18f + ripple * 48f) * density
+                            drawArc(
+                                color = Color(0xFFB594FF).copy(alpha = (1f - ripple) * 0.55f),
+                                startAngle = -55f,
+                                sweepAngle = 110f,
+                                useCenter = false,
+                                topLeft = Offset(cx - r, cy - r),
+                                size = Size(r * 2f, r * 2f),
+                                style = Stroke(width = 2.5f * density, cap = StrokeCap.Round)
+                            )
+                        }
+                    }
+                }
+                if (deviceState == DeviceState.SPEAKING) {
+                    Text(
+                        text = "♪",
+                        fontSize = 18.sp,
+                        color = Color(0xFFFF8DB3).copy(alpha = 0.55f + 0.45f * speakRhythm),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = if (isCompactWidth) 26.dp else 54.dp, top = 26.dp)
+                            .offset(y = (-10f * speakRhythm).dp)
+                    )
+                    Text(
+                        text = "♫",
+                        fontSize = 14.sp,
+                        color = Color(0xFF7EC8FF).copy(alpha = 0.45f + 0.45f * (1f - speakRhythm)),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = if (isCompactWidth) 12.dp else 30.dp)
+                            .offset(y = (-18f - 8f * speakWavePhase).dp)
+                    )
+                }
             }
             when {
                 externalPack != null -> {
@@ -2698,7 +2888,13 @@ private fun DeskDockView(
                         useLoop = useIdleLoop && petEmotion == null
                     )
                     PaofuFace(
-                        modifier = Modifier.offset(y = bounceDp.dp).rotate(headTilt).scale(1.45f * breathScale),
+                        modifier = Modifier.graphicsLayer {
+                            transformOrigin = TransformOrigin(0.5f, 0.90f)
+                            rotationZ = animatedTiltDeg
+                            scaleX = 1.45f * liveScaleX
+                            scaleY = 1.45f * liveScaleY * blinkScaleY
+                            translationY = with(stageDensity) { bounceDp.dp.toPx() }
+                        },
                         emotion = emotion,
                         deviceState = deviceState,
                         externalFile = extFile,
@@ -2710,7 +2906,13 @@ private fun DeskDockView(
                 }
                 faceMode == "ROBOT" || faceMode.startsWith("EXT:") -> {
                     RobotFace(
-                        modifier = Modifier.offset(y = bounceDp.dp).rotate(headTilt).scale(breathScale),
+                        modifier = Modifier.graphicsLayer {
+                            transformOrigin = TransformOrigin(0.5f, 0.88f)
+                            rotationZ = animatedTiltDeg
+                            scaleX = liveScaleX
+                            scaleY = liveScaleY * blinkScaleY
+                            translationY = with(stageDensity) { bounceDp.dp.toPx() }
+                        },
                         emotion = emotion,
                         deviceState = deviceState,
                         theme = deskTheme,
