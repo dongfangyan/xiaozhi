@@ -303,6 +303,18 @@ object OfflineCommandEngine {
             }
         }
 
+        // 9.9 定点闹钟查询
+        if (listOf("有哪些闹钟", "查看闹钟", "闹钟列表", "几个闹钟").any { it in t }) {
+            DailyAlarmManager.ensureLoaded(context)
+            val enabled = DailyAlarmManager.alarmsFlow.value.filter { it.enabled }
+            return if (enabled.isEmpty()) {
+                OfflineCmdResult(true, "当前没有开启中的定点闹钟")
+            } else {
+                val summary = enabled.joinToString("，") { "${it.formattedTime()}${it.label}" }
+                OfflineCmdResult(true, "已开启${enabled.size}个闹钟：$summary")
+            }
+        }
+
         // 10. 场景切换
         if (SceneAutoDetector.isResetToAutoCommand(t)) {
             SceneAutoDetector.setMcpScene(null)

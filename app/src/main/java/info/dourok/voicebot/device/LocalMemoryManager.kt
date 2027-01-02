@@ -2,6 +2,7 @@ package info.dourok.voicebot.device
 
 import android.content.Context
 import android.icu.util.ChineseCalendar
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.util.Log
@@ -180,8 +181,39 @@ object LocalMemoryManager {
             Log.e(TAG, "Failed to read memories from ${file.absolutePath}", it)
             emptyList()
         }
-        _entriesFlow.value = parsed.sortedByDescending { it.date }
+        var sanitizedAny = false
+        val cleaned = parsed.map { entry ->
+            if (entry.highlightQuote.isNotBlank() && !isWorthRememberingQuote(entry.highlightQuote)) {
+                sanitizedAny = true
+                val stripped = entry.copy(highlightQuote = "")
+                stripped.copy(summary = distillSummary(stripped, tasksOnlyFlow.value))
+            } else {
+                entry
+            }
+        }.sortedByDescending { it.date }
+        _entriesFlow.value = cleaned
         loaded = true
+        if (sanitizedAny) persist(context, cleaned)
+    }
+
+    /** 过滤短误识别、语气词与控制口令，避免垃圾短句污染「今日摘录」 */
+    fun isWorthRememberingQuote(raw: String): Boolean {
+        val clean = raw.trim().trim('“', '”', '"', '「', '」')
+        val core = clean.replace(Regex("[\\s\\p{Punct}，。！？、；：（）【】《》…—～·]"), "")
+        if (core.isEmpty()) return false
+        val commandNoise = listOf(
+            "几点了", "现在几点", "天气", "打开", "关闭", "暂停", "下一首", "上一首",
+            "音量", "亮度", "静音", "关机", "息屏", "播放", "重连", "听得到", "测试一下",
+            "你好", "在吗", "拜拜", "再见", "嗯嗯", "啊啊", "哦哦", "喂喂"
+        )
+        if (commandNoise.any { it in core }) return false
+        // 含明确情感/生活关键词的短句放行（至少 2 字）
+        val meaningfulShortKeys = listOf("早睡", "晚睡", "好累", "开心", "高兴", "难过", "晚安", "早安", "想你", "打卡", "加油")
+        if (core.length >= 2 && meaningfulShortKeys.any { it in core }) return true
+        // 以典型 ASR 语气词开头的短 fragment（如「哎幼园」）直接过滤
+        if (core.length < 6 && Regex("^[哎呃啊嗯哦呀哈噢嗯呐].*").matches(core)) return false
+        // 常规句子至少 5 个有效字符才纳入摘录
+        return core.length >= 5
     }
 
     private fun parseEntries(raw: String): List<DailyMemory> {
@@ -361,13 +393,12 @@ object LocalMemoryManager {
         if (tasksOnlyFlow.value) return
         val clean = text.trim().replace(Regex("\\s+"), " ").take(64)
         if (clean.length < 3) return
-        val noise = listOf("几点了", "现在几点", "天气", "打开", "关闭", "暂停", "下一首", "上一首", "音量", "亮度", "静音")
         val cur = getOrCreateTodayLocked(todayKey())
         var quote = cur.highlightQuote
         var mood = cur.mood
-        if (isUser && noise.none { it in clean }) {
+        if (isUser && isWorthRememberingQuote(clean)) {
             val meaningfulKeys = listOf("早睡", "晚睡", "累", "开心", "高兴", "难过", "喜欢", "目标", "计划", "学习", "背完", "打卡", "睡", "加油", "想", "希望", "不错", "棒", "谢谢")
-            if (meaningfulKeys.any { it in clean } || quote.isBlank()) {
+            if (meaningfulKeys.any { it in clean } || quote.isBlank() || !isWorthRememberingQuote(quote)) {
                 quote = clean
             }
             mood = when {
@@ -535,5 +566,55 @@ object LocalMemoryManager {
     fun formatForSpeech(entry: DailyMemory, tasksOnly: Boolean): String {
         val text = if (entry.summary.isNotBlank()) entry.summary else distillSummary(entry, tasksOnly)
         return "${entry.date}，${entry.role}的本地记忆。$text"
+    }
+
+    /** 导出全部本地记忆 JSON 到用户选定的 SAF 文档 Uri（可直接选外置 SD 卡顶层目录） */
+    fun exportBackupToUri(context: Context, uri: Uri): Result<Int> = runCatching {
+        ensureLoaded(context)
+        val entries = _entriesFlow.value
+        val json = serializeEntries(entries)
+        val out = context.contentResolver.openOutputStream(uri)
+            ?: error("无法写入所选位置")
+        out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+        entries.size
+    }
+
+    /** 从备份 JSON 恢复/合并到本地记忆（同日保留更新时间戳更大的一条，避免覆盖新记录） */
+    fun importBackupFromUri(context: Context, uri: Uri): Result<Int> = runCatching {
+        ensureLoaded(context)
+        val input = context.contentResolver.openInputStream(uri)
+            ?: error("无法读取备份文件")
+        val raw = input.use { it.bufferedReader(Charsets.UTF_8).readText() }
+        val incoming = parseEntries(raw)
+        if (incoming.isEmpty()) error("备份文件里没有有效的记忆记录")
+        val merged = _entriesFlow.value.associateBy { it.date }.toMutableMap()
+        incoming.forEach { item ->
+            val existing = merged[item.date]
+            if (existing == null || item.updatedAtMs >= existing.updatedAtMs) {
+                merged[item.date] = item
+            }
+        }
+        persist(context, merged.values.toList())
+        incoming.size
+    }
+
+    /** 生成用于系统分享的可读文本 */
+    fun buildShareText(context: Context): String {
+        ensureLoaded(context)
+        val list = _entriesFlow.value
+        if (list.isEmpty()) return "暂无本地记忆。"
+        val tasksOnly = tasksOnlyFlow.value
+        return buildString {
+            appendLine("📖 小智本地记忆（共 ${list.size} 条）")
+            appendLine()
+            list.take(30).forEach { e ->
+                appendLine("【${e.date}】${e.role}${if (e.weather.isNotBlank()) " · ${e.weather}" else ""} · 任务 ${e.tasksDone}/${e.tasksTotal}")
+                appendLine(e.summary.ifBlank { distillSummary(e, tasksOnly) })
+                if (!tasksOnly && e.highlightQuote.isNotBlank()) {
+                    appendLine("摘录：「${e.highlightQuote}」")
+                }
+                appendLine()
+            }
+        }.trim()
     }
 }

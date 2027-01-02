@@ -3,6 +3,8 @@ package info.dourok.voicebot.ui
 import android.app.Activity
 import android.icu.util.ChineseCalendar
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.Image
@@ -134,6 +136,8 @@ import androidx.compose.ui.unit.sp
 import java.util.Calendar
 import kotlin.math.roundToInt
 import androidx.hilt.navigation.compose.hiltViewModel
+import info.dourok.voicebot.device.DailyAlarm
+import info.dourok.voicebot.device.DailyAlarmManager
 import info.dourok.voicebot.device.DailyTask
 import info.dourok.voicebot.device.DailyTaskManager
 import info.dourok.voicebot.device.DailyMemory
@@ -382,6 +386,8 @@ fun ChatScreen(
     val isScreenSleeping by DevicePowerController.screenSleepFlow.collectAsState()
     val brightnessOverride by DevicePowerController.brightnessOverrideFlow.collectAsState()
     val timerState by TimerManager.timerFlow.collectAsState()
+    val dailyAlarms by DailyAlarmManager.alarmsFlow.collectAsState()
+    val activeAlarm by DailyAlarmManager.activeAlertFlow.collectAsState()
     val showLiteracy by LiteracyState.openFlow.collectAsState()
 
     DisposableEffect(activity, keepScreenOn, isScreenSleeping, brightnessOverride) {
@@ -415,6 +421,7 @@ fun ChatScreen(
             festivalInfo = SceneAutoDetector.detectFestivalScene()
             timeSceneInfo = SceneAutoDetector.detectTimeScene()
             viewModel.applyAutoDayNightIfNeeded()
+            DailyAlarmManager.checkDueAlarms(context)
             val curDate = DailyTaskManager.today()
             if (curDate != lastLoadedDate) {
                 lastLoadedDate = curDate
@@ -434,6 +441,7 @@ fun ChatScreen(
     var dismissedProactiveHint by remember { mutableStateOf<String?>(null) }
     var showWeather by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
+    var timerInitialTab by remember { mutableStateOf(0) }
     var showRolePanel by remember { mutableStateOf(false) }
     // 每日任务：面板开关走 DailyTaskManager.panelOpenFlow，小组件点击也能打开
     val showTasks by DailyTaskManager.panelOpenFlow.collectAsState()
@@ -449,6 +457,7 @@ fun ChatScreen(
     LaunchedEffect(Unit) {
         DailyTaskManager.ensureLoaded(context)
         LocalMemoryManager.ensureLoaded(context)
+        DailyAlarmManager.ensureLoaded(context)
     }
     // 任务倒计时到点自动打勾（手动打勾在面板里）
     LaunchedEffect(timerState?.isFinished, runningTaskId) {
@@ -488,17 +497,27 @@ fun ChatScreen(
             )
         }
     }
-    LaunchedEffect(proactiveLevel, weatherSnap?.label, taskTotalCount, taskDoneCount, memoryEntries.size, memoryTasksOnly) {
+    LaunchedEffect(proactiveLevel, weatherSnap?.label, weatherSnap?.maxTempC, weatherSnap?.minTempC, weatherSnap?.humidity, taskTotalCount, taskDoneCount, memoryEntries.size, memoryTasksOnly) {
         if (proactiveLevel == "安静") { proactiveHint = null; return@LaunchedEffect }
         val ws = weatherSnap
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val yesterdayCare = LocalMemoryManager.getYesterdayCareLine(context)
+        val weatherAdvice = SceneAutoDetector.buildWeatherAdvice(ws)
+        val zhWeather = ws?.let { SceneAutoDetector.localizeWeatherLabel(0, it.label, it.scene) }.orEmpty()
+        val isAlertWeather = ws != null && (
+            ws.scene == "rain" || ws.scene == "snow" ||
+                "霾" in zhWeather || "雾" in zhWeather || "沙" in zhWeather
+            )
         proactiveHint = when {
-            hour in 7..9 && ws != null && yesterdayCare != null -> "早上好，今天${ws.tempC}°${ws.label}。$yesterdayCare"
-            hour in 7..9 && ws != null -> "早上好，今天${ws.tempC}°${ws.label}，记得喝水哦"
+            hour in 7..9 && ws != null -> buildString {
+                append("早上好，今天${ws.tempC}°$zhWeather")
+                if (!weatherAdvice.isNullOrBlank()) append("，").append(weatherAdvice)
+                if (!yesterdayCare.isNullOrBlank()) append("。").append(yesterdayCare)
+            }
             hour in 7..9 && yesterdayCare != null -> "早上好～$yesterdayCare"
-            ws?.scene == "rain" -> "外面下雨，出门记得带伞"
+            isAlertWeather && !weatherAdvice.isNullOrBlank() -> weatherAdvice
             taskTotalCount > taskDoneCount && hour >= 20 -> "还有${taskTotalCount - taskDoneCount}个任务没完成，要一起收尾吗"
+            proactiveLevel == "活泼" && !weatherAdvice.isNullOrBlank() -> weatherAdvice
             proactiveLevel == "活泼" -> "记得喝水，起来活动一下吧"
             else -> null
         }
@@ -1163,7 +1182,15 @@ fun ChatScreen(
                             else -> timerState!!.formattedRemaining()
                         },
                         deskTheme
-                    ) { showMore = false; showWeather = false; showRolePanel = false; showTimer = true }
+                    ) { timerInitialTab = 0; showMore = false; showWeather = false; showRolePanel = false; showTimer = true }
+                    MoreRow(
+                        "定点闹钟",
+                        run {
+                            val onCount = dailyAlarms.count { it.enabled }
+                            if (onCount == 0) "未开启" else "${onCount} 个已开"
+                        },
+                        deskTheme
+                    ) { timerInitialTab = 1; showMore = false; showWeather = false; showRolePanel = false; showTimer = true }
                     MoreRow(
                         "今日任务",
                         run {
@@ -1238,7 +1265,7 @@ fun ChatScreen(
             )
         }
 
-        // 定时：右侧滑入毛玻璃条（与天气条同风格）
+        // 定时 / 定点闹钟：右侧滑入毛玻璃条（与天气条同风格）
         AnimatedVisibility(
             visible = showTimer,
             modifier = Modifier.align(Alignment.CenterEnd),
@@ -1248,11 +1275,29 @@ fun ChatScreen(
             TimerSidePanel(
                 deskTheme = deskTheme,
                 timerState = timerState,
+                alarms = dailyAlarms,
+                initialTab = timerInitialTab,
                 onClose = { showTimer = false },
                 onStart = { minutes, label ->
                     TimerManager.startTimer(context, minutes * 60, label)
                 },
-                onCancel = { TimerManager.cancel() }
+                onCancel = { TimerManager.cancel() },
+                onToggleAlarm = { id, enabled -> DailyAlarmManager.toggleEnabled(context, id, enabled) },
+                onDeleteAlarm = { id -> DailyAlarmManager.deleteAlarm(context, id) },
+                onAddAlarm = { hour, minute, label, repeat ->
+                    DailyAlarmManager.addAlarm(context, hour, minute, label, repeat)
+                }
+            )
+        }
+
+        // 定点闹钟响铃提醒弹层
+        val firingAlarm = activeAlarm
+        if (firingAlarm != null) {
+            DailyAlarmAlertOverlay(
+                deskTheme = deskTheme,
+                alarm = firingAlarm,
+                onDismiss = { DailyAlarmManager.dismissAlert() },
+                onSnooze = { DailyAlarmManager.snoozeAlert(context, 5) }
             )
         }
 
@@ -1641,6 +1686,15 @@ private fun WeatherSidePanel(
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(zhLabel, fontSize = 18.sp, fontWeight = FontWeight.Medium, color = deskTheme.textPrimary)
                 }
+                val advice = SceneAutoDetector.buildWeatherAdvice(weatherSnap)
+                if (!advice.isNullOrBlank()) {
+                    Text(
+                        text = "💡 $advice",
+                        fontSize = 12.sp,
+                        color = deskTheme.accent,
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
+                }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1863,12 +1917,22 @@ private fun WeatherSidePanel(
 private fun TimerSidePanel(
     deskTheme: DeskTheme,
     timerState: TimerState?,
+    alarms: List<DailyAlarm> = emptyList(),
+    initialTab: Int = 0,
     onClose: () -> Unit,
     onStart: (minutes: Int, label: String) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onToggleAlarm: (String, Boolean) -> Unit = { _, _ -> },
+    onDeleteAlarm: (String) -> Unit = {},
+    onAddAlarm: (Int, Int, String, String) -> Unit = { _, _, _, _ -> }
 ) {
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var customMinutes by remember { mutableStateOf("") }
     var customLabel by remember { mutableStateOf("") }
+    var alarmHour by remember { mutableStateOf("07") }
+    var alarmMinute by remember { mutableStateOf("30") }
+    var alarmLabel by remember { mutableStateOf("") }
+    var alarmRepeat by remember { mutableStateOf("daily") }
     val accentContent =
         if (deskTheme == DeskTheme.SAKURA_FRESH || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.NEON_SAKURA) {
             Color.White
@@ -1881,19 +1945,12 @@ private fun TimerSidePanel(
     )
     val running = timerState != null && !timerState.isFinished
 
-    Surface(
-        shape = RoundedCornerShape(36.dp),
-        color = deskTheme.surface.copy(alpha = 0.86f),
-        shadowElevation = 18.dp,
+    Box(
         modifier = Modifier
             .padding(end = 16.dp, top = 16.dp, bottom = 16.dp)
-            .width(280.dp)
+            .width(300.dp)
             .fillMaxHeight()
-            .border(
-                width = 1.dp,
-                color = deskTheme.textSecondary.copy(alpha = 0.18f),
-                shape = RoundedCornerShape(36.dp)
-            )
+            .frostedGlass(deskTheme, RoundedCornerShape(32.dp))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -1904,19 +1961,230 @@ private fun TimerSidePanel(
                 .fillMaxHeight()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text("定时", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                Text(if (activeTab == 0) "定时倒计时" else "定点闹钟", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
                 IconButton(onClick = onClose) {
                     Icon(Icons.Default.Close, contentDescription = "关闭定时", tint = deskTheme.textSecondary)
                 }
             }
+
+            // 倒计时 / 定点闹钟 分段切换
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(50))
+                    .background(deskTheme.surface.copy(alpha = 0.45f))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf("倒计时", "定点闹钟").forEachIndexed { idx, title ->
+                    val selected = activeTab == idx
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) deskTheme.accent else Color.Transparent)
+                            .clickable { activeTab = idx }
+                            .padding(vertical = 7.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            title,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) accentContent else deskTheme.textSecondary
+                        )
+                    }
+                }
+            }
+
+            if (activeTab == 1) {
+                // 定点闹钟列表
+                if (alarms.isEmpty()) {
+                    Text(
+                        "还没有定点闹钟，在下方添加一个吧",
+                        fontSize = 13.sp,
+                        color = deskTheme.textSecondary,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        alarms.forEach { alarm ->
+                            val sceneTip = alarm.scene?.let { sceneLabelMap[it] ?: it }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(deskTheme.surface.copy(alpha = if (alarm.enabled) 0.65f else 0.35f))
+                                    .border(
+                                        1.dp,
+                                        if (alarm.enabled) deskTheme.accent.copy(alpha = 0.45f)
+                                        else deskTheme.textSecondary.copy(alpha = 0.14f),
+                                        RoundedCornerShape(20.dp)
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        alarm.formattedTime(),
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (alarm.enabled) deskTheme.textPrimary else deskTheme.textSecondary
+                                    )
+                                    Text(
+                                        buildString {
+                                            append(alarm.label)
+                                            append(" · ")
+                                            append(alarm.repeatLabel())
+                                            if (!sceneTip.isNullOrBlank()) append(" · $sceneTip")
+                                        },
+                                        fontSize = 11.sp,
+                                        color = deskTheme.textSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Switch(
+                                    checked = alarm.enabled,
+                                    onCheckedChange = { onToggleAlarm(alarm.id, it) },
+                                    colors = SwitchDefaults.colors(checkedTrackColor = deskTheme.accent)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onDeleteAlarm(alarm.id) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        Icons.Default.Close,
+                                        contentDescription = "删除闹钟",
+                                        tint = deskTheme.textSecondary.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(deskTheme.textSecondary.copy(alpha = 0.16f))
+                )
+
+                Text("新增闹钟", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = deskTheme.textSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = alarmHour,
+                        onValueChange = { alarmHour = it.filter { c -> c.isDigit() }.take(2) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        placeholder = { Text("时", fontSize = 12.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = deskTheme.textPrimary,
+                            unfocusedTextColor = deskTheme.textPrimary,
+                            focusedBorderColor = deskTheme.accent,
+                            unfocusedBorderColor = deskTheme.textSecondary.copy(alpha = 0.3f)
+                        )
+                    )
+                    Text(":", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                    OutlinedTextField(
+                        value = alarmMinute,
+                        onValueChange = { alarmMinute = it.filter { c -> c.isDigit() }.take(2) },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        placeholder = { Text("分", fontSize = 12.sp) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = deskTheme.textPrimary,
+                            unfocusedTextColor = deskTheme.textPrimary,
+                            focusedBorderColor = deskTheme.accent,
+                            unfocusedBorderColor = deskTheme.textSecondary.copy(alpha = 0.3f)
+                        )
+                    )
+                }
+                OutlinedTextField(
+                    value = alarmLabel,
+                    onValueChange = { alarmLabel = it.take(12) },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    placeholder = { Text("标签（如：起床 / 接娃 / 刷牙早睡）", fontSize = 12.sp, color = deskTheme.textSecondary.copy(alpha = 0.7f)) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = deskTheme.textPrimary,
+                        unfocusedTextColor = deskTheme.textPrimary,
+                        focusedBorderColor = deskTheme.accent,
+                        unfocusedBorderColor = deskTheme.textSecondary.copy(alpha = 0.3f)
+                    )
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("daily" to "每天", "weekday" to "工作日", "once" to "一次").forEach { (key, label) ->
+                        val active = alarmRepeat == key
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) deskTheme.accent else deskTheme.surface.copy(alpha = 0.45f))
+                                .clickable { alarmRepeat = key }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                color = if (active) accentContent else deskTheme.textSecondary
+                            )
+                        }
+                    }
+                }
+                val hNum = alarmHour.toIntOrNull()
+                val mNum = alarmMinute.toIntOrNull()
+                val validAlarm = hNum != null && hNum in 0..23 && mNum != null && mNum in 0..59
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(50))
+                        .background(deskTheme.accent)
+                        .alpha(if (validAlarm) 1f else 0.45f)
+                        .clickable(enabled = validAlarm) {
+                            onAddAlarm(hNum!!, mNum!!, alarmLabel.trim().ifBlank { "日程提醒" }, alarmRepeat)
+                            alarmLabel = ""
+                        }
+                        .padding(vertical = 11.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("添加闹钟", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = accentContent)
+                }
+                Text(
+                    "到点会自动亮屏、语音播报并切换到对应场景。也可以对小智说“每天7点半提醒起床”。",
+                    fontSize = 11.sp,
+                    color = deskTheme.textSecondary.copy(alpha = 0.8f),
+                    lineHeight = 16.sp
+                )
+            } else {
 
             if (running) {
                 // 运行中：大号倒计时 + 进度条 + 取消
@@ -2077,7 +2345,87 @@ private fun TimerSidePanel(
                     textAlign = TextAlign.Center
                 )
             }
+            }
             Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun DailyAlarmAlertOverlay(
+    deskTheme: DeskTheme,
+    alarm: DailyAlarm,
+    onDismiss: () -> Unit,
+    onSnooze: () -> Unit
+) {
+    val isLight = deskTheme == DeskTheme.SAKURA_FRESH
+    val textStrong = if (isLight) Color(0xFF23304A) else deskTheme.textPrimary
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.45f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { },
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .fillMaxWidth(0.86f)
+                .frostedGlass(deskTheme, RoundedCornerShape(30.dp))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp, vertical = 26.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("⏰", fontSize = 44.sp)
+                Text(
+                    alarm.formattedTime(),
+                    fontSize = 48.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textStrong
+                )
+                Text(
+                    "到时间${alarm.label}啦！",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = deskTheme.accent,
+                    textAlign = TextAlign.Center
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(50))
+                            .background(deskTheme.surface.copy(alpha = 0.6f))
+                            .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.25f), RoundedCornerShape(50))
+                            .clickable(onClick = onSnooze)
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("稍后 5 分钟", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textStrong)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(50))
+                            .background(deskTheme.accent)
+                            .clickable(onClick = onDismiss)
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("知道了", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            }
         }
     }
 }
@@ -4450,6 +4798,35 @@ private fun LocalMemoryPanel(
     var showPrivacy by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     var noteInput by remember { mutableStateOf("") }
+    val panelContext = LocalContext.current
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            LocalMemoryManager.exportBackupToUri(panelContext, uri).fold(
+                onSuccess = { count ->
+                    Toast.makeText(panelContext, "已导出备份（$count 条记忆）", Toast.LENGTH_SHORT).show()
+                },
+                onFailure = { e ->
+                    Toast.makeText(panelContext, "导出失败：${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            LocalMemoryManager.importBackupFromUri(panelContext, uri).fold(
+                onSuccess = { count ->
+                    Toast.makeText(panelContext, "已恢复/合并 $count 条记忆", Toast.LENGTH_SHORT).show()
+                },
+                onFailure = { e ->
+                    Toast.makeText(panelContext, "恢复失败：${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+    }
 
     val selected = entries.firstOrNull { it.date == selectedDate } ?: entries.firstOrNull()
 
@@ -4601,6 +4978,62 @@ private fun LocalMemoryPanel(
                                     onCheckedChange = onToggleAutoNight,
                                     colors = SwitchDefaults.colors(checkedTrackColor = deskTheme.accent)
                                 )
+                            }
+                        }
+                        // 备份与分享（可通过系统选择器直存外置 SD 卡顶层，卸载重装也能无痛恢复）
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(badgeBg)
+                                    .clickable {
+                                        val stamp = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                                        exportLauncher.launch("XiaozhiMemory_backup_$stamp.json")
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("📤 导出备份", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = badgeFg)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(subCardBg)
+                                    .border(1.dp, softBorder, RoundedCornerShape(14.dp))
+                                    .clickable { importLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("📥 恢复备份", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textStrong)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(subCardBg)
+                                    .border(1.dp, softBorder, RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        val shareText = LocalMemoryManager.buildShareText(panelContext)
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "小智本地记忆备份")
+                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        runCatching {
+                                            panelContext.startActivity(Intent.createChooser(intent, "分享本地记忆"))
+                                        }.onFailure {
+                                            Toast.makeText(panelContext, "没有可用的分享应用", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("🔗 分享", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textStrong)
                             }
                         }
                         if (!confirmClear) {

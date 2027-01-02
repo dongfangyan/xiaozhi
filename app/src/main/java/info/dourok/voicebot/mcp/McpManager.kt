@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.util.Log
+import info.dourok.voicebot.device.DailyAlarmManager
 import info.dourok.voicebot.device.DailyTaskManager
 import info.dourok.voicebot.device.DevicePowerController
 import info.dourok.voicebot.device.LocalMemoryManager
@@ -406,6 +407,39 @@ class McpManager(private val context: Context) {
                     })
                 })
             })
+            put(JSONObject().apply {
+                put("name", "self.alarm.list")
+                put("description", "列出平板上已设置的所有定点闹钟和固定日程提醒（如 07:30 起床、18:00 接娃、21:30 刷牙早睡）。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject())
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.alarm.add")
+                put("description", "新增一个定点闹钟/固定日程提醒，到点会自动亮屏、角色语音播报并切换对应场景。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("hour", JSONObject().apply { put("type", "integer"); put("description", "小时（0-23）") })
+                        put("minute", JSONObject().apply { put("type", "integer"); put("description", "分钟（0-59）") })
+                        put("label", JSONObject().apply { put("type", "string"); put("description", "提醒内容，如 起床、接娃、刷牙早睡") })
+                        put("repeat", JSONObject().apply { put("type", "string"); put("description", "daily 每天 / weekday 工作日 / once 一次，默认 daily") })
+                    })
+                    put("required", JSONArray().apply { put("hour"); put("minute"); put("label") })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.alarm.delete")
+                put("description", "删除或关闭某个定点闹钟。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("query", JSONObject().apply { put("type", "string"); put("description", "闹钟名称或时间，如 起床、07:30") })
+                    })
+                    put("required", JSONArray().apply { put("query") })
+                })
+            })
         }
         return JSONObject().apply { put("tools", tools) }
     }
@@ -587,6 +621,36 @@ class McpManager(private val context: Context) {
                         LocalMemoryManager.formatForSpeech(e, tasksOnly)
                     }
                     toolTextResult(text, false)
+                }
+            }
+            "self.alarm.list" -> {
+                DailyAlarmManager.ensureLoaded(context)
+                val list = DailyAlarmManager.alarmsFlow.value
+                val text = if (list.isEmpty()) {
+                    "当前还没有设置定点闹钟。"
+                } else {
+                    list.joinToString("\n") { a ->
+                        "- ${a.formattedTime()} ${a.label}（${a.repeatLabel()}，${if (a.enabled) "已开启" else "已关闭"}）"
+                    }
+                }
+                toolTextResult(text, false)
+            }
+            "self.alarm.add" -> {
+                val h = args.optInt("hour", 8).coerceIn(0, 23)
+                val m = args.optInt("minute", 0).coerceIn(0, 59)
+                val label = args.optString("label").trim().ifBlank { "日程提醒" }
+                val repeat = args.optString("repeat", "daily").ifBlank { "daily" }
+                val alarm = DailyAlarmManager.addAlarm(context, h, m, label, repeat)
+                toolTextResult("已添加定点闹钟：${alarm.formattedTime()} ${alarm.label}（${alarm.repeatLabel()}）", false)
+            }
+            "self.alarm.delete" -> {
+                val q = args.optString("query").trim()
+                val found = DailyAlarmManager.findByQuery(context, q)
+                if (found == null) {
+                    toolTextResult("没有找到匹配「$q」的闹钟。", true)
+                } else {
+                    DailyAlarmManager.deleteAlarm(context, found.id)
+                    toolTextResult("已删除闹钟：${found.formattedTime()} ${found.label}", false)
                 }
             }
             else -> toolTextResult("未知工具: $toolName", true)

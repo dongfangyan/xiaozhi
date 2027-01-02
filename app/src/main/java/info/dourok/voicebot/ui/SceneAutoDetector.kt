@@ -354,6 +354,39 @@ object SceneAutoDetector {
         return map[t.lowercase()] ?: ""
     }
 
+    /**
+     * 根据天气快照（实时温度、最高/最低温、湿度、天气现象）生成穿衣/温差/雾霾/雨雪提醒
+     */
+    fun buildWeatherAdvice(ws: WeatherSnapshot?): String? {
+        if (ws == null) return null
+        val zh = localizeWeatherLabel(0, ws.label, ws.scene)
+        val temp = ws.tempC.trim().toIntOrNull()
+        val maxT = ws.maxTempC.trim().toIntOrNull()
+        val minT = ws.minTempC.trim().toIntOrNull()
+        val hum = ws.humidity.trim().toIntOrNull()
+        val tips = mutableListOf<String>()
+        when {
+            ws.scene == "snow" || "雪" in zh -> tips.add("外面下雪，路面湿滑记得防寒防滑")
+            ws.scene == "rain" || "雨" in zh -> tips.add("外面有雨，出门记得带伞")
+            "霾" in zh || "雾" in zh || "沙" in zh || "尘" in zh -> tips.add("今天${zh}，出门戴口罩、室内开净化器")
+        }
+        if (maxT != null && minT != null && (maxT - minT) >= 8) {
+            tips.add("昼夜温差${maxT - minT}°，注意叠穿方便增减衣")
+        } else if (temp != null) {
+            when {
+                temp <= 0 -> tips.add("气温零下，穿厚外套注意保暖")
+                temp <= 12 -> tips.add("天气偏凉，出门加件外套")
+                temp >= 30 -> tips.add("气温较高，注意防晒多喝水")
+            }
+        }
+        if (tips.isEmpty() && hum != null && hum <= 30) {
+            tips.add("空气干燥（湿度${hum}%），多喝水或开加湿器")
+        } else if (tips.size == 1 && hum != null && hum <= 30 && "口罩" !in tips.first()) {
+            tips.add("空气偏干多喝水")
+        }
+        return tips.take(2).joinToString("，").takeIf { it.isNotBlank() }
+    }
+
     private fun mapWeatherCodeToScene(code: Int, desc: String, isDay: Boolean): String? {
         val snowCodes = setOf(
             179, 182, 185, 227, 230, 281, 284, 317, 320, 323, 326, 329,
