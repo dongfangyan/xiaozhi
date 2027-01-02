@@ -777,8 +777,9 @@ fun ChatScreen(
             )
         }
 
-        // 右侧角色切换栏（定稿横竖屏）：外置角色包一键切换，矢量模式下也可切回角色
-        if (deskMode && externalPacks.isNotEmpty() && !showMore) {
+        // 右侧角色切换栏（定稿横竖屏）：五兄弟固定席位，导入角色包后可切换，未导入置灰
+        if (deskMode && !showMore) {
+            val five = listOf("米苏", "米橙", "慕思", "泡芙", "米糕")
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -789,15 +790,17 @@ fun ChatScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                externalPacks.forEach { pack ->
-                    val selected = faceMode == "EXT:${pack.id}"
+                five.forEach { name ->
+                    val pack = externalPacks.firstOrNull { it.label.contains(name) || it.id.contains(name, ignoreCase = true) }
+                        ?: if (name == "泡芙") externalPacks.firstOrNull() else null
+                    val selected = pack != null && faceMode == "EXT:${pack.id}"
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(46.dp)
                                 .background(
-                                    if (selected) deskTheme.accent.copy(alpha = 0.35f)
-                                    else deskTheme.surface.copy(alpha = 0.6f),
+                                    if (selected) deskTheme.accent.copy(alpha = 0.4f)
+                                    else deskTheme.surface.copy(alpha = if (pack != null) 0.65f else 0.3f),
                                     CircleShape
                                 )
                                 .border(
@@ -805,12 +808,27 @@ fun ChatScreen(
                                     if (selected) deskTheme.accent else deskTheme.textSecondary.copy(alpha = 0.25f),
                                     CircleShape
                                 )
-                                .clickable { viewModel.setFaceMode("EXT:${pack.id}") },
+                                .clickable(enabled = pack != null) {
+                                    if (pack != null) viewModel.setFaceMode("EXT:${pack.id}")
+                                },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(pack.label.take(1), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                            Text(
+                                name.take(1),
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (pack != null) deskTheme.textPrimary else deskTheme.textSecondary.copy(alpha = 0.45f)
+                            )
                         }
-                        Text(pack.label, fontSize = 10.sp, color = if (selected) deskTheme.accent else deskTheme.textSecondary)
+                        Text(
+                            name,
+                            fontSize = 11.sp,
+                            color = when {
+                                selected -> deskTheme.accent
+                                pack != null -> deskTheme.textSecondary
+                                else -> deskTheme.textSecondary.copy(alpha = 0.45f)
+                            }
+                        )
                     }
                 }
             }
@@ -2317,7 +2335,7 @@ private fun DeskDockView(
             ) {
                 Text(
                     text = clockText,
-                    fontSize = if (isCompactWidth) 46.sp else 58.sp,
+                    fontSize = if (isCompactWidth) 46.sp else 44.sp,
                     fontWeight = FontWeight.Light,
                     color = deskTheme.textPrimary
                 )
@@ -2433,7 +2451,7 @@ private fun DeskDockView(
         Box(
             modifier = Modifier
                 .weight(1f)
-                .widthIn(max = if (externalPack != null) 620.dp else 560.dp)
+                .widthIn(max = if (externalPack != null) 920.dp else 720.dp)
                 .fillMaxWidth()
                 .clickable {
                     if (faceMode != "EMOJI") {
@@ -2555,7 +2573,7 @@ private fun DeskDockView(
                     )
                 }
             }
-            if (lastUserText.isNotBlank()) {
+            if (true) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
@@ -2568,7 +2586,7 @@ private fun DeskDockView(
                             .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.18f), RoundedCornerShape(50))
                     ) {
                         Text(
-                            text = "你：$lastUserText",
+                            text = if (lastUserText.isNotBlank()) "你：$lastUserText" else "你：点说话，跟我聊聊吧",
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             fontSize = 15.sp,
                             color = deskTheme.textSecondary,
@@ -2593,7 +2611,7 @@ private fun DeskDockView(
                             .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.22f), RoundedCornerShape(32.dp))
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 18.dp),
+                            modifier = Modifier.padding(horizontal = 28.dp, vertical = if (isCompactWidth) 18.dp else 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -2615,8 +2633,8 @@ private fun DeskDockView(
                             }
                             Text(
                                 text = text,
-                                fontSize = 25.sp,
-                                lineHeight = 35.sp,
+                                fontSize = if (isCompactWidth) 25.sp else 20.sp,
+                                lineHeight = if (isCompactWidth) 35.sp else 27.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = deskTheme.textPrimary,
                                 maxLines = 3,
