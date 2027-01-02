@@ -25,6 +25,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -603,6 +604,11 @@ fun ChatScreen(
                     onTapWeather = { showMore = false; showTimer = false; DailyTaskManager.panelOpenFlow.value = false; showWeather = true },
                     onTapClock = { viewModel.announceTimeLocally() },
                     onTapEmoji = { viewModel.toggleChatState() },
+                    onSwipeLeft = { viewModel.toggleFaceMode() },
+                    onSwipeRight = { viewModel.cycleScene() },
+                    onSwipeUp = { showMore = true },
+                    onSwipeDown = { DevicePowerController.screenSleepFlow.value = true },
+                    onDoubleTapFace = { viewModel.previewNextEmotion() },
                     isDisconnected = isDisconnected,
                     onTapReconnect = { viewModel.reconnectNow() },
                     isCompactWidth = !isLandscapeWide,
@@ -2370,6 +2376,11 @@ private fun DeskDockView(
     onTapReconnect: () -> Unit = {},
     isCompactWidth: Boolean = false,
     portraitTaskSlot: (@Composable () -> Unit)? = null,
+    onSwipeLeft: () -> Unit = {},
+    onSwipeRight: () -> Unit = {},
+    onSwipeUp: () -> Unit = {},
+    onSwipeDown: () -> Unit = {},
+    onDoubleTapFace: () -> Unit = {},
     onTapEmoji: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "emoji_pulse")
@@ -2562,15 +2573,40 @@ private fun DeskDockView(
                 .weight(1f)
                 .widthIn(max = if (externalPack != null) 920.dp else 720.dp)
                 .fillMaxWidth()
-                .clickable {
-                    if (faceMode != "EMOJI") {
-                        val (emo, tip) = petReactions.random()
-                        petEmotion = emo
-                        petHint = tip
-                        petPulseKey++
-                    } else {
-                        onTapEmoji()
+                .pointerInput(Unit) {
+                    var totalX = 0f
+                    var totalY = 0f
+                    detectDragGestures(
+                        onDragStart = { totalX = 0f; totalY = 0f },
+                        onDragEnd = {
+                            val threshold = 90f
+                            when {
+                                totalX < -threshold && kotlin.math.abs(totalX) > kotlin.math.abs(totalY) -> onSwipeLeft()
+                                totalX > threshold && kotlin.math.abs(totalX) > kotlin.math.abs(totalY) -> onSwipeRight()
+                                totalY < -threshold -> onSwipeUp()
+                                totalY > threshold -> onSwipeDown()
+                            }
+                        }
+                    ) { change, dragAmount ->
+                        change.consume()
+                        totalX += dragAmount.x
+                        totalY += dragAmount.y
                     }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = { onDoubleTapFace() },
+                        onTap = {
+                            if (faceMode != "EMOJI") {
+                                val (emo, tip) = petReactions.random()
+                                petEmotion = emo
+                                petHint = tip
+                                petPulseKey++
+                            } else {
+                                onTapEmoji()
+                            }
+                        }
+                    )
                 },
             contentAlignment = Alignment.Center
         ) {
