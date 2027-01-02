@@ -878,25 +878,26 @@ fun ChatScreen(
                 Text(clockText, fontSize = 56.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
                 Text(dateText, fontSize = 16.sp, color = deskTheme.textSecondary)
                 Box(Modifier.fillMaxWidth().height(1.dp).background(deskTheme.textSecondary.copy(alpha = 0.2f)))
-                if (weatherSnap != null) {
+                val ws = weatherSnap
+                if (ws != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            when (weatherSnap.scene) { "snow" -> "❄️"; "rain" -> "🌧️"; "sunny" -> "☀️"; else -> "☁️" },
+                            when (ws.scene) { "snow" -> "❄️"; "rain" -> "🌧️"; "sunny" -> "☀️"; else -> "☁️" },
                             fontSize = 34.sp
                         )
                         Column {
-                            Text("${weatherSnap.tempC}°", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
-                            Text(weatherSnap.label, fontSize = 14.sp, color = deskTheme.textSecondary)
+                            Text("${ws.tempC}°", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                            Text(ws.label, fontSize = 14.sp, color = deskTheme.textSecondary)
                         }
                     }
                     Text(
-                        "↑${weatherSnap.maxTempC}° / ↓${weatherSnap.minTempC}°" +
-                            if (weatherSnap.humidity.isNotBlank()) " · 湿度 ${weatherSnap.humidity}%" else "",
+                        "↑${ws.maxTempC}° / ↓${ws.minTempC}°" +
+                            if (ws.humidity.isNotBlank()) " · 湿度 ${ws.humidity}%" else "",
                         fontSize = 13.sp, color = deskTheme.textSecondary
                     )
-                    if (weatherSnap.area.isNotBlank()) {
+                    if (ws.area.isNotBlank()) {
                         Surface(shape = RoundedCornerShape(50), color = deskTheme.accent.copy(alpha = 0.15f)) {
-                            Text("📍 ${weatherSnap.area}", fontSize = 13.sp, color = deskTheme.accent,
+                            Text("📍 ${ws.area}", fontSize = 13.sp, color = deskTheme.accent,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp))
                         }
                     }
