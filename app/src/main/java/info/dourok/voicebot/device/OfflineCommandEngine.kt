@@ -9,6 +9,7 @@ import info.dourok.voicebot.ir.IrDeviceStore
 import info.dourok.voicebot.music.LocalMusicPlayer
 import info.dourok.voicebot.ui.LiteracyState
 import info.dourok.voicebot.ui.SceneAutoDetector
+import info.dourok.voicebot.widget.XiaozhiWidgetProvider
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -242,6 +243,40 @@ object OfflineCommandEngine {
         if (listOf("关机").any { it in t }) {
             val (msg, _) = DevicePowerController.execute(context, "shutdown", "确认" in t)
             return OfflineCmdResult(true, msg)
+        }
+
+        // 9.5 每日任务（查询 / 打卡 / 开始专注）
+        if (listOf("今日任务", "有什么任务", "任务进度", "打开任务", "看看任务").any { it in t }) {
+            DailyTaskManager.ensureLoaded(context)
+            val snap = DailyTaskManager.snapshot(context)
+            DailyTaskManager.panelOpenFlow.value = true
+            val next = snap.nextTask?.let { "，下一个是${it.name}" } ?: if (snap.totalCount > 0) "，已全部完成！" else ""
+            return OfflineCmdResult(true, "今日任务已完成${snap.doneCount}项，共${snap.totalCount}项$next")
+        }
+        if (listOf("完成任务", "打勾", "打卡").any { it in t }) {
+            val kw = t.replace(Regex("^(把|将)?"), "")
+                .replace(Regex("(完成任务|打个勾|打勾|打卡|已完成|完成)"), "")
+                .trim()
+            val task = if (kw.isNotEmpty()) DailyTaskManager.findTaskByQuery(context, kw) else DailyTaskManager.snapshot(context).nextTask
+            if (task != null) {
+                val allDone = DailyTaskManager.setDone(context, task.id, true)
+                XiaozhiWidgetProvider.refreshAll(context)
+                if (allDone) SceneAutoDetector.setMcpScene("newyear", "今日任务全部完成")
+                return OfflineCmdResult(true, "已将${task.name}标记为完成${if (allDone) "，今日任务全部完成！" else ""}")
+            }
+            return OfflineCmdResult(true, "没有找到匹配的任务，请打开今日任务面板查看")
+        }
+        if ("开始任务" in t) {
+            val kw = t.substringAfter("开始任务").trim()
+            DailyTaskManager.ensureLoaded(context)
+            val task = if (kw.isNotEmpty()) DailyTaskManager.findTaskByQuery(context, kw) else DailyTaskManager.snapshot(context).nextTask
+            if (task != null) {
+                DailyTaskManager.runningTaskIdFlow.value = task.id
+                val msg = TimerManager.startTimer(context, task.minutes * 60, task.name)
+                XiaozhiWidgetProvider.refreshAll(context)
+                return OfflineCmdResult(true, "开始${task.name}，$msg")
+            }
+            return OfflineCmdResult(true, "今天没有未完成的待办任务")
         }
 
         // 10. 场景切换

@@ -17,6 +17,8 @@ import info.dourok.voicebot.OpusStreamPlayer
 import info.dourok.voicebot.data.SettingsRepository
 import info.dourok.voicebot.data.model.DeviceInfo
 import info.dourok.voicebot.data.model.TransportType
+import info.dourok.voicebot.device.DailyTaskManager
+import info.dourok.voicebot.device.DevicePowerController
 import info.dourok.voicebot.device.OfflineCommandEngine
 import info.dourok.voicebot.device.OfflineVoiceRecognizer
 import info.dourok.voicebot.mcp.McpManager
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 import javax.inject.Inject
 
@@ -115,6 +118,12 @@ class ChatViewMode @Inject constructor(
     val externalPacksFlow = MutableStateFlow<List<ExternalThemePack>>(emptyList())
     val offlineModeFlow = MutableStateFlow(false)
     val isDisconnectedFlow = MutableStateFlow(false)
+    val autoDayNightFlow = MutableStateFlow(
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .getBoolean("auto_day_night", true)
+    )
+    private var lastAutoNightState: Boolean? = null
+    private var autoNightBrightnessApplied = false
     private var reconnectJob: Job? = null
 
     var encoder: OpusEncoder? = null
@@ -409,6 +418,7 @@ class ChatViewMode @Inject constructor(
                     startAudioPlayback()
                     if (keepListening) {
                         protocol.sendStartListening(ListeningMode.AUTO_STOP)
+                        startAudioRecording()
                         deviceState = DeviceState.LISTENING
                         statusHintFlow.value = "已自动重连，我在听"
                     } else {
@@ -713,10 +723,46 @@ class ChatViewMode @Inject constructor(
         previewIndex++
     }
 
+    fun toggleAutoDayNight() {
+        val next = !autoDayNightFlow.value
+        autoDayNightFlow.value = next
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("auto_day_night", next).apply()
+        if (next) {
+            lastAutoNightState = null
+            applyAutoDayNightIfNeeded()
+        } else if (autoNightBrightnessApplied) {
+            DevicePowerController.brightnessOverrideFlow.value = null
+            autoNightBrightnessApplied = false
+        }
+    }
+
+    fun applyAutoDayNightIfNeeded(hour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        if (!autoDayNightFlow.value) return
+        val isNight = hour >= 22 || hour < 7
+        if (isNight == lastAutoNightState) return
+        lastAutoNightState = isNight
+        val target = if (isNight) "BLACK_GOLD" else "SAKURA_FRESH"
+        deskThemeNameFlow.value = target
+        AppThemeState.isDarkFlow.value = isNight
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .edit().putString("desk_theme", target).apply()
+        if (isNight) {
+            if (DevicePowerController.brightnessOverrideFlow.value == null) {
+                DevicePowerController.brightnessOverrideFlow.value = 0.15f
+                autoNightBrightnessApplied = true
+            }
+        } else if (autoNightBrightnessApplied) {
+            DevicePowerController.brightnessOverrideFlow.value = null
+            autoNightBrightnessApplied = false
+        }
+    }
+
     fun toggleDeskTheme() {
         val next = if (deskThemeNameFlow.value == "BLACK_GOLD") "SAKURA_FRESH" else "BLACK_GOLD"
         deskThemeNameFlow.value = next
         AppThemeState.isDarkFlow.value = next == "BLACK_GOLD"
+        lastAutoNightState = Calendar.getInstance().get(Calendar.HOUR_OF_DAY).let { it >= 22 || it < 7 }
         context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
             .edit().putString("desk_theme", next).apply()
     }
@@ -729,10 +775,14 @@ class ChatViewMode @Inject constructor(
                     statusHintFlow.value = "正在连接..."
                     if (!protocol.isAudioChannelOpened()) {
                         if (!protocol.openAudioChannel()) {
+                            isDisconnectedFlow.value = true
                             startOfflineVoiceFallback()
+                            scheduleAutoReconnect()
                             return@launch
                         }
                     }
+                    isDisconnectedFlow.value = false
+                    reconnectJob?.cancel()
                     offlineModeFlow.value = false
                     OfflineVoiceRecognizer.stopListening()
                     keepListening = true
@@ -789,6 +839,8 @@ class ChatViewMode @Inject constructor(
     }
 
     override fun onCleared() {
+        reconnectJob?.cancel()
+        weatherRefreshJob?.cancel()
         recordingJob?.cancel()
         playbackJob?.cancel()
         protocol.dispose()

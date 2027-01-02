@@ -153,7 +153,20 @@ fun AppNavigation(initialTarget: String? = null) {
     }
 
     NavHost(navController = navController, startDestination = if (autoOpenChat) "chat" else "form") {
-        composable("form") { ServerFormScreen() }
+        composable("form") {
+            val canReturn = navController.previousBackStackEntry != null ||
+                activity.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+                    .getBoolean("has_connected_once", false)
+            ServerFormScreen(
+                onBack = if (canReturn) {
+                    {
+                        if (!navController.popBackStack()) {
+                            navController.navigate("chat") { launchSingleTop = true }
+                        }
+                    }
+                } else null
+            )
+        }
         composable("activation") {
             ActivationScreen(onBack = { navController.popBackStack("form", inclusive = false) })
         }

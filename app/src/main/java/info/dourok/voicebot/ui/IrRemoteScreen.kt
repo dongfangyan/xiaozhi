@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,7 @@ import info.dourok.voicebot.ir.IrPreset
 import info.dourok.voicebot.ir.IrTransmitter
 import info.dourok.voicebot.ir.SavedIrDevice
 import info.dourok.voicebot.ui.components.DeskTheme
+import info.dourok.voicebot.ui.theme.AppThemeState
 
 @Composable
 fun IrRemoteScreen(
@@ -62,7 +64,9 @@ fun IrRemoteScreen(
     val context = LocalContext.current
     val transmitter = remember { IrTransmitter(context) }
     val hasIr = remember { transmitter.hasIrEmitter() }
-    val theme = DeskTheme.CYBER_CYAN
+    val isDark by AppThemeState.isDarkFlow.collectAsState()
+    val theme = if (isDark) DeskTheme.BLACK_GOLD else DeskTheme.SAKURA_FRESH
+    val onAccent = if (isDark) Color(0xFF1A1A20) else Color.White
 
     var devices by remember { mutableStateOf(IrDeviceStore.loadDevices(context)) }
     var selectedType by remember { mutableStateOf("AC") }
@@ -212,7 +216,7 @@ fun IrRemoteScreen(
                                                 onFailure = { statusBanner = "失败：${it.message}" }
                                             )
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = theme.accent, contentColor = Color(0xFF0A1420))
+                                        colors = ButtonDefaults.buttonColors(containerColor = theme.accent, contentColor = onAccent)
                                     ) {
                                         Icon(Icons.Default.PowerSettingsNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))

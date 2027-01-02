@@ -81,6 +81,7 @@ import info.dourok.voicebot.music.LocalMusicPlayer
 import info.dourok.voicebot.music.QuarkDriveClient
 import info.dourok.voicebot.music.QuarkEntry
 import info.dourok.voicebot.ui.components.DeskTheme
+import info.dourok.voicebot.ui.theme.AppThemeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,13 +92,10 @@ fun MusicScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val theme = remember {
-        val name = context.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
-            .getString("desk_theme", "PAOFU_COZY")
-        DeskTheme.entries.firstOrNull { it.name == name } ?: DeskTheme.PAOFU_COZY
-    }
-    // accent 上的字色：粉/红底用白字，青/金/黄底用深字
-    val onAccent = if (theme == DeskTheme.SAKURA_FRESH || theme == DeskTheme.PAOFU_COZY || theme == DeskTheme.NEON_SAKURA) Color.White else Color(0xFF1A1A20)
+    val isDark by AppThemeState.isDarkFlow.collectAsState()
+    val theme = if (isDark) DeskTheme.BLACK_GOLD else DeskTheme.SAKURA_FRESH
+    // accent 上的字色：粉底用白字，黑金底用深字
+    val onAccent = if (isDark) Color(0xFF1A1A20) else Color.White
     val state by LocalMusicPlayer.stateFlow.collectAsState()
 
     var searchQuery by remember { mutableStateOf("") }

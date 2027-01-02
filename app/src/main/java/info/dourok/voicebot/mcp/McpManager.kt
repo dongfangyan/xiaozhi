@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.media.AudioManager
 import android.os.BatteryManager
 import android.util.Log
+import info.dourok.voicebot.device.DailyTaskManager
 import info.dourok.voicebot.device.DevicePowerController
 import info.dourok.voicebot.device.RoutineManager
 import info.dourok.voicebot.device.TimerManager
@@ -15,6 +16,7 @@ import info.dourok.voicebot.ir.IrTransmitter
 import info.dourok.voicebot.music.LocalMusicPlayer
 import info.dourok.voicebot.ui.LiteracyState
 import info.dourok.voicebot.ui.SceneAutoDetector
+import info.dourok.voicebot.widget.XiaozhiWidgetProvider
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -328,6 +330,50 @@ class McpManager(private val context: Context) {
                     put("required", JSONArray().apply { put("open") })
                 })
             })
+            put(JSONObject().apply {
+                put("name", "self.tasks.list")
+                put("description", "列出平板上的今日每日任务清单、已完成进度（如 2/5）、连续打卡天数和下一个待办任务。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject())
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.tasks.add")
+                put("description", "新增一条今日每日任务（并同步刷新桌面小组件进度）。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("name", JSONObject().apply { put("type", "string"); put("description", "任务名称，例如：背单词 30 个") })
+                        put("minutes", JSONObject().apply { put("type", "integer"); put("description", "预计专注分钟数，默认 20") })
+                        put("category", JSONObject().apply { put("type", "string"); put("description", "分类：学习/健康/生活/工作，默认 生活") })
+                        put("repeat_daily", JSONObject().apply { put("type", "boolean"); put("description", "是否每日重复，默认 true") })
+                    })
+                    put("required", JSONArray().apply { put("name") })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.tasks.done")
+                put("description", "将某条今日每日任务打勾完成或取消完成。会模糊匹配任务名并同步刷新桌面小组件，全部完成时自动庆祝。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("name", JSONObject().apply { put("type", "string"); put("description", "任务名称或关键词，例如：背单词、行测") })
+                        put("done", JSONObject().apply { put("type", "boolean"); put("description", "true 完成，false 取消完成，默认 true") })
+                    })
+                    put("required", JSONArray().apply { put("name") })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.tasks.start")
+                put("description", "开始执行某条每日任务的专注倒计时（到点自动打勾并刷新小组件）。不传 name 时自动开始下一个未完成任务。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("name", JSONObject().apply { put("type", "string"); put("description", "可选任务名称关键词，留空则开始下一个未完成任务") })
+                    })
+                })
+            })
         }
         return JSONObject().apply { put("tools", tools) }
     }
@@ -412,6 +458,72 @@ class McpManager(private val context: Context) {
                 if (cat != null) LiteracyState.selectedCategoryFlow.value = cat
                 LiteracyState.openFlow.value = open
                 toolTextResult(if (open) "已打开宝宝识字大卡片${cat?.let { "（分类：$it）" } ?: ""}" else "已关闭宝宝识字大卡片", false)
+            }
+            "self.tasks.list" -> {
+                DailyTaskManager.ensureLoaded(context)
+                val snap = DailyTaskManager.snapshot(context)
+                val today = DailyTaskManager.today()
+                val text = if (snap.tasks.isEmpty()) {
+                    "今天还没有设置每日任务。"
+                } else {
+                    val lines = snap.tasks.joinToString("\n") { t ->
+                        val mark = if (t.isDoneToday(today)) "[已完成]" else "[未完成]"
+                        "- $mark ${t.name}（${t.category}，${t.minutes}分钟）"
+                    }
+                    val streak = if (snap.streakDays > 0) "，已连续打卡 ${snap.streakDays} 天" else ""
+                    val next = snap.nextTask?.let { "\n下一个待办：${it.name}" } ?: "\n今日任务已全部完成！"
+                    "今日任务进度 ${snap.doneCount}/${snap.totalCount}$streak：\n$lines$next"
+                }
+                toolTextResult(text, false)
+            }
+            "self.tasks.add" -> {
+                val name = args.optString("name").trim()
+                if (name.isEmpty()) {
+                    toolTextResult("请提供任务名称", true)
+                } else {
+                    val minutes = if (args.has("minutes") && !args.isNull("minutes")) args.optInt("minutes", 20) else 20
+                    val category = args.optString("category", "生活").ifBlank { "生活" }
+                    val repeatDaily = args.optBoolean("repeat_daily", true)
+                    val task = DailyTaskManager.addTask(context, name, category, minutes, repeatDaily)
+                    if (task != null) {
+                        XiaozhiWidgetProvider.refreshAll(context)
+                        toolTextResult("已添加每日任务「${task.name}」（${task.category}，${task.minutes}分钟）", false)
+                    } else {
+                        toolTextResult("添加任务失败", true)
+                    }
+                }
+            }
+            "self.tasks.done" -> {
+                val query = args.optString("name").trim()
+                val done = args.optBoolean("done", true)
+                val task = DailyTaskManager.findTaskByQuery(context, query)
+                if (task == null) {
+                    toolTextResult("没有找到匹配「$query」的任务", true)
+                } else {
+                    val allDone = DailyTaskManager.setDone(context, task.id, done)
+                    XiaozhiWidgetProvider.refreshAll(context)
+                    if (done && allDone) SceneAutoDetector.setMcpScene("newyear", "今日任务全部完成")
+                    val extra = if (done && allDone) "，恭喜你今日任务全部完成！" else ""
+                    toolTextResult("已将「${task.name}」标记为${if (done) "已完成" else "未完成"}$extra", false)
+                }
+            }
+            "self.tasks.start" -> {
+                val query = args.optString("name").trim()
+                DailyTaskManager.ensureLoaded(context)
+                val task = if (query.isNotEmpty()) {
+                    DailyTaskManager.findTaskByQuery(context, query)
+                } else {
+                    DailyTaskManager.snapshot(context).nextTask
+                }
+                if (task == null) {
+                    val msg = if (query.isNotEmpty()) "没有找到匹配「$query」的任务" else "今天没有未完成的待办任务啦！"
+                    toolTextResult(msg, query.isNotEmpty())
+                } else {
+                    DailyTaskManager.runningTaskIdFlow.value = task.id
+                    val msg = TimerManager.startTimer(context, task.minutes * 60, task.name)
+                    XiaozhiWidgetProvider.refreshAll(context)
+                    toolTextResult("已开始任务「${task.name}」：$msg（到点会自动帮你打勾）", false)
+                }
             }
             else -> toolTextResult("未知工具: $toolName", true)
         }

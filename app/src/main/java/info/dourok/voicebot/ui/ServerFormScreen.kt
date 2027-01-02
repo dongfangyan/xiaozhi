@@ -22,9 +22,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -56,24 +60,23 @@ import info.dourok.voicebot.data.model.TransportType
 import info.dourok.voicebot.data.model.XiaoZhiConfig
 import info.dourok.voicebot.ui.components.DeskTheme
 import info.dourok.voicebot.ui.components.ExternalThemeManager
+import info.dourok.voicebot.ui.theme.AppThemeState
 
 // 设置页：毛玻璃分组卡，背景跟随桌搭主题（少女清新/黑金等）
 @Composable
 fun ServerFormScreen(
-    viewModel: FormViewModel = hiltViewModel()
+    viewModel: FormViewModel = hiltViewModel(),
+    onBack: (() -> Unit)? = null
 ) {
     val formState by viewModel.formState.collectAsState()
     val validationResult by viewModel.validationResult.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
 
     val context = LocalContext.current
-    val theme = remember {
-        val name = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-            .getString("desk_theme", "PAOFU_COZY")
-        DeskTheme.entries.firstOrNull { it.name == name } ?: DeskTheme.PAOFU_COZY
-    }
-    // accent 上的字色：粉/红底用白字，青/金/黄底用深字（与音乐页一致）
-    val onAccent = if (theme == DeskTheme.SAKURA_FRESH || theme == DeskTheme.PAOFU_COZY || theme == DeskTheme.NEON_SAKURA) Color.White else Color(0xFF1A1A20)
+    val isDark by AppThemeState.isDarkFlow.collectAsState()
+    val theme = if (isDark) DeskTheme.BLACK_GOLD else DeskTheme.SAKURA_FRESH
+    // accent 上的字色：粉底用白字，黑金底用深字（与音乐页一致）
+    val onAccent = if (isDark) Color(0xFF1A1A20) else Color.White
 
     Box(
         modifier = Modifier
@@ -113,18 +116,39 @@ fun ServerFormScreen(
                 .padding(horizontal = 24.dp, vertical = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    "设置",
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = theme.textPrimary
-                )
-                Text(
-                    "服务器连接与表情主题包 · ${theme.label}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = theme.textSecondary
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (onBack != null) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(theme.surface.copy(alpha = 0.65f), CircleShape)
+                            .border(1.dp, theme.textSecondary.copy(alpha = 0.20f), CircleShape)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "返回",
+                            tint = theme.textPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "设置",
+                        fontSize = 34.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = theme.textPrimary
+                    )
+                    Text(
+                        "服务器连接与表情主题包 · ${theme.label}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = theme.textSecondary
+                    )
+                }
             }
 
             GlassCard(theme) {

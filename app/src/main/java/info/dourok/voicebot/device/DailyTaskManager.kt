@@ -49,6 +49,9 @@ object DailyTaskManager {
     /** 小组件点击「今日任务」时由 MainActivity 置 true，ChatScreen 监听打开面板 */
     val panelOpenFlow = MutableStateFlow(false)
 
+    /** 正在进行专注倒计时的任务 ID（UI 与 MCP 共享，到点自动打勾） */
+    val runningTaskIdFlow = MutableStateFlow<String?>(null)
+
     private var loaded = false
 
     fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Calendar.getInstance().time)
@@ -210,7 +213,20 @@ object DailyTaskManager {
         return setDone(context, id, !current.isDoneToday(today))
     }
 
-    /** 全部完成记一天打卡；同日取消完成则回退。返回当前是否全部完成。 */
+    /** 按名称模糊查找任务（优先精确匹配，其次包含匹配，忽略大小写与空白） */
+    fun findTaskByQuery(context: Context, query: String): DailyTask? {
+        if (!loaded) ensureLoaded(context)
+        val raw = query.trim()
+        if (raw.isEmpty()) return null
+        val compact = raw.replace(Regex("\\s+"), "").lowercase(Locale.getDefault())
+        val tasks = tasksFlow.value
+        return tasks.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+            ?: tasks.firstOrNull { it.name.replace(Regex("\\s+"), "").lowercase(Locale.getDefault()) == compact }
+            ?: tasks.firstOrNull { it.name.replace(Regex("\\s+"), "").lowercase(Locale.getDefault()).contains(compact) }
+            ?: tasks.firstOrNull { compact.contains(it.name.replace(Regex("\\s+"), "").lowercase(Locale.getDefault())) }
+    }
+
+    /** 全部完成记一天打卡；同日取消完成则回退（保留昨日已累计的连续天数）。返回当前是否全部完成。 */
     private fun updateStreakAfterChange(context: Context): Boolean {
         val sp = prefs(context)
         val today = today()
@@ -224,8 +240,12 @@ object DailyTaskManager {
                 sp.edit().putInt(KEY_STREAK, streak).putString(KEY_LAST_ALL_DONE, today).apply()
             }
             !allDone && lastAllDone == today -> {
-                streak = (streak - 1).coerceAtLeast(0)
-                sp.edit().putInt(KEY_STREAK, streak).putString(KEY_LAST_ALL_DONE, "").apply()
+                if (streak > 1) {
+                    streak -= 1
+                    sp.edit().putInt(KEY_STREAK, streak).putString(KEY_LAST_ALL_DONE, yesterday()).apply()
+                } else {
+                    sp.edit().putInt(KEY_STREAK, 0).putString(KEY_LAST_ALL_DONE, "").apply()
+                }
             }
         }
         streakFlow.value = effectiveStreak(

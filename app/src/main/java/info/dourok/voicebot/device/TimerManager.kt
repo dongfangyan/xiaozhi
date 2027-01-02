@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.Ringtone
 import android.media.RingtoneManager
 import android.os.Build
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -74,19 +75,27 @@ object TimerManager {
         )
 
         val appCtx = context.applicationContext
+        val endElapsedMs = SystemClock.elapsedRealtime() + clamped * 1000L
         job = scope.launch {
-            var left = clamped
-            while (left > 0) {
-                delay(1000L)
-                left--
-                timerFlow.value = TimerState(
-                    label = label,
-                    totalSeconds = clamped,
-                    remainingSeconds = left,
-                    isFinished = left == 0
-                )
+            var lastShown = clamped
+            while (true) {
+                val remainMs = endElapsedMs - SystemClock.elapsedRealtime()
+                val remainSec = ((remainMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+                if (remainSec != lastShown) {
+                    lastShown = remainSec
+                    timerFlow.value = TimerState(
+                        label = label,
+                        totalSeconds = clamped,
+                        remainingSeconds = remainSec,
+                        isFinished = remainSec == 0
+                    )
+                }
+                if (remainSec == 0) break
+                delay(minOf(500L, remainMs.coerceAtLeast(100L)))
             }
             Log.i(TAG, "Timer finished: $label")
+            // 到点自动唤醒极暗睡眠/息屏状态
+            DevicePowerController.screenSleepFlow.value = false
             startAlarmLoop(appCtx)
             // 响铃/震动最多 2 分钟后自动停，但到点卡片保留，等用户点「知道了」再清
             delay(120_000L)
@@ -108,6 +117,7 @@ object TimerManager {
         job?.cancel()
         job = null
         timerFlow.value = null
+        DailyTaskManager.runningTaskIdFlow.value = null
         return if (prev != null) "已取消「${prev.label}」倒计时" else "当前没有正在运行的倒计时"
     }
 
@@ -116,6 +126,7 @@ object TimerManager {
         job?.cancel()
         job = null
         timerFlow.value = null
+        DailyTaskManager.runningTaskIdFlow.value = null
     }
 
     fun statusText(): String {
