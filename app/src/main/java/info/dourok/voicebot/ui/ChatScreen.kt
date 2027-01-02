@@ -660,8 +660,22 @@ fun ChatScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(vertical = 8.dp)
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = deskTheme.surface.copy(alpha = 0.65f),
+                            modifier = Modifier.clickable { viewModel.toggleDeskMode() }
+                        ) {
+                            Text(
+                                "‹ 返回桌搭",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = deskTheme.textPrimary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                            )
+                        }
                         Text(
                             text = emotionEmojiMap[emotion.lowercase()] ?: "😐",
                             style = TextStyle(fontSize = 40.sp, lineHeight = 44.sp)
