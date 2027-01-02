@@ -106,6 +106,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -866,12 +867,13 @@ fun ChatScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
                             onClick = { viewModel.toggleChatState() },
-                            modifier = Modifier.size(56.dp)
+                            modifier = Modifier.size(58.dp)
+                                .shadow(12.dp, CircleShape, ambientColor = Color(0xFFF27BB5).copy(alpha = 0.6f), spotColor = Color(0xFFF27BB5).copy(alpha = 0.6f))
                                 .background(
                                     Brush.verticalGradient(
                                         if (deviceState == DeviceState.SPEAKING)
                                             listOf(Color(0xFFF27B7B), Color(0xFFD9534F))
-                                        else listOf(Color(0xFF6EC6FF), Color(0xFF2E8FE8))
+                                        else listOf(Color(0xFFFFB3D1), Color(0xFFF27BB5))
                                     ),
                                     CircleShape
                                 )
@@ -879,7 +881,7 @@ fun ChatScreen(
                         ) {
                             Icon(btnIcon, contentDescription = btnLabel, tint = Color.White)
                         }
-                        Text(btnLabel, fontSize = 12.sp, color = deskTheme.textSecondary)
+                        Text(btnLabel, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = deskTheme.textPrimary)
                     }
                     DockItem(Icons.Default.MusicNote, "音乐", deskTheme, playbackState.isPlaying) { onOpenMusic() }
                     DockItem(Icons.Default.MenuBook, "识字", deskTheme, showLiteracy) { LiteracyState.openFlow.value = true }
@@ -897,9 +899,13 @@ fun ChatScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
                             onClick = { showWeather = false; showTimer = false; showRolePanel = false; DailyTaskManager.panelOpenFlow.value = false; showMore = !showMore },
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(54.dp)
+                                .shadow(8.dp, CircleShape)
                                 .background(
-                                    if (showMore) deskTheme.accent else deskTheme.textSecondary.copy(alpha = 0.35f),
+                                    Brush.verticalGradient(
+                                        if (showMore) listOf(deskTheme.accent, deskTheme.accent)
+                                        else listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.45f))
+                                    ),
                                     CircleShape
                                 )
 
@@ -907,7 +913,7 @@ fun ChatScreen(
                             Icon(
                                 Icons.Default.MoreHoriz,
                                 contentDescription = "更多",
-                                tint = Color.White,
+                                tint = if (showMore) Color.White else deskTheme.textSecondary,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -1493,13 +1499,13 @@ private fun DockItem(
     selected: Boolean,
     onClick: () -> Unit
 ) {
-    val circleColor = when (label) {
-        "音乐" -> Color(0xFF9B6BE8)
-        "识字" -> Color(0xFF2FBF8F)
-        "遥控" -> Color(0xFFF2994A)
-        "主题" -> Color(0xFFF27BB5)
-        "输入" -> Color(0xFF4FB3E8)
-        else -> deskTheme.accent
+    val gradient = when (label) {
+        "音乐" -> listOf(Color(0xFFB79CFF), Color(0xFF7B5FE8))
+        "识字" -> listOf(Color(0xFF8FE3C0), Color(0xFF2FBF8F))
+        "遥控" -> listOf(Color(0xFFFFC48F), Color(0xFFF2994A))
+        "主题" -> listOf(Color(0xFFFFB3D1), Color(0xFFF27BB5))
+        "输入" -> listOf(Color(0xFF9AD6FF), Color(0xFF4FB3E8))
+        else -> listOf(deskTheme.accent, deskTheme.accent)
     }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1507,13 +1513,14 @@ private fun DockItem(
     ) {
         Box(
             modifier = Modifier
-                .size(48.dp)
-                .background(circleColor.copy(alpha = if (selected) 1f else 0.85f), CircleShape),
+                .size(54.dp)
+                .shadow(10.dp, CircleShape, ambientColor = gradient[1].copy(alpha = 0.5f), spotColor = gradient[1].copy(alpha = 0.5f))
+                .background(Brush.verticalGradient(gradient), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(24.dp))
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(26.dp))
         }
-        Text(label, fontSize = 12.sp, color = if (selected) deskTheme.accent else deskTheme.textSecondary)
+        Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = if (selected) deskTheme.accent else deskTheme.textPrimary)
     }
 }
 
