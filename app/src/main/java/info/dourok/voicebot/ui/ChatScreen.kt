@@ -598,9 +598,10 @@ fun ChatScreen(
                 enabled = showMore || showWeather || showTimer || showRolePanel
             ) { showMore = false; showWeather = false; showTimer = false; showRolePanel = false }
     ) {
-        // 主页背景图（与音乐页同套：亮粉云 / 暗深海蓝星云）
-        val homeBg = remember(deskThemeName) {
-            runCatching {
+        // 主页背景图：角色模式用贴图，矢量模式保持纯色背景
+        val isVectorFace = faceMode == "ROBOT" || faceMode == "EMOJI"
+        val homeBg = remember(deskThemeName, isVectorFace) {
+            if (isVectorFace) null else runCatching {
                 context.assets.open(if (deskThemeName == "BLACK_GOLD") "ui/bg_dark.webp" else "ui/bg_light.webp").use {
                     BitmapFactory.decodeStream(it)?.asImageBitmap()
                 }
@@ -609,7 +610,7 @@ fun ChatScreen(
         if (homeBg != null) {
             Image(bitmap = homeBg, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
-        Canvas(modifier = Modifier.fillMaxSize()) {
+        if (!isVectorFace) Canvas(modifier = Modifier.fillMaxSize()) {
             val rnd = kotlin.random.Random(42)
             repeat(70) {
                 val x = rnd.nextFloat() * size.width
