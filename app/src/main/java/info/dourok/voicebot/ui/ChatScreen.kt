@@ -2749,23 +2749,6 @@ private fun DeskDockView(
                 "今天也一起加油吧~",
                 fontSize = 13.sp, color = deskTheme.textSecondary
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
-                listOf("♡ 抱抱" to "loving", "✦ 逗逗它" to "funny").forEach { (label, emo) ->
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = deskTheme.surface.copy(alpha = 0.65f),
-                        modifier = Modifier
-                            .clickable {
-                                petEmotion = emo
-                                petHint = if (emo == "loving") "贴贴~ 最喜欢你啦" else "哈哈好痒呀！"
-                                petPulseKey++
-                            }
-                    ) {
-                        Text(label, fontSize = 14.sp, color = deskTheme.textPrimary,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
-                    }
-                }
-            }
         }
         // 状态 + 情绪/场景胶囊
         val isWebpMode = externalPack != null
