@@ -8,6 +8,7 @@ import android.os.BatteryManager
 import android.util.Log
 import info.dourok.voicebot.device.DailyTaskManager
 import info.dourok.voicebot.device.DevicePowerController
+import info.dourok.voicebot.device.LocalMemoryManager
 import info.dourok.voicebot.device.RoutineManager
 import info.dourok.voicebot.device.TimerManager
 import info.dourok.voicebot.ir.IrDeviceStore
@@ -374,6 +375,37 @@ class McpManager(private val context: Context) {
                     })
                 })
             })
+            put(JSONObject().apply {
+                put("name", "self.memory.add")
+                put("description", "记录一条本地记忆（存在平板 SD 卡本地，不上传云端），例如用户说“记一下今天想早睡”或“帮我记一下背完单词了”。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("note", JSONObject().apply { put("type", "string"); put("description", "要记住的一句话内容") })
+                    })
+                    put("required", JSONArray().apply { put("note") })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.memory.list")
+                put("description", "列出平板本地存储的最近几条本地记忆（含日期、任务完成数、听歌、识字与第一人称小结）。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("days", JSONObject().apply { put("type", "integer"); put("description", "返回最近几天，默认 3") })
+                    })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "self.memory.search")
+                put("description", "按日期或关键词查询本地记忆，例如“昨天干了什么”、“识字”、“听歌”或“早睡”。")
+                put("inputSchema", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("query", JSONObject().apply { put("type", "string"); put("description", "关键词，如 昨天、今天、歌名、早睡") })
+                    })
+                })
+            })
         }
         return JSONObject().apply { put("tools", tools) }
     }
@@ -523,6 +555,38 @@ class McpManager(private val context: Context) {
                     val msg = TimerManager.startTimer(context, task.minutes * 60, task.name)
                     XiaozhiWidgetProvider.refreshAll(context)
                     toolTextResult("已开始任务「${task.name}」：$msg（到点会自动帮你打勾）", false)
+                }
+            }
+            "self.memory.add" -> {
+                val note = args.optString("note").trim()
+                val entry = LocalMemoryManager.addManualNote(context, note)
+                if (entry == null) toolTextResult("请提供要记住的内容", true)
+                else toolTextResult("已保存到平板本地记忆（${entry.date}）：$note", false)
+            }
+            "self.memory.list" -> {
+                LocalMemoryManager.ensureLoaded(context)
+                val days = args.optInt("days", 3).coerceIn(1, 30)
+                val list = LocalMemoryManager.entriesFlow.value.take(days)
+                if (list.isEmpty()) {
+                    toolTextResult("本地记忆里还没有记录。", false)
+                } else {
+                    val text = list.joinToString("\n") { e ->
+                        "- ${e.date}（${e.role}，任务 ${e.tasksDone}/${e.tasksTotal}）：${e.summary}"
+                    }
+                    toolTextResult(text, false)
+                }
+            }
+            "self.memory.search" -> {
+                val query = args.optString("query").trim()
+                val hits = LocalMemoryManager.findByQuery(context, query)
+                if (hits.isEmpty()) {
+                    toolTextResult("没有找到和「$query」相关的本地记忆。", false)
+                } else {
+                    val tasksOnly = LocalMemoryManager.tasksOnlyFlow.value
+                    val text = hits.joinToString("\n") { e ->
+                        LocalMemoryManager.formatForSpeech(e, tasksOnly)
+                    }
+                    toolTextResult(text, false)
                 }
             }
             else -> toolTextResult("未知工具: $toolName", true)

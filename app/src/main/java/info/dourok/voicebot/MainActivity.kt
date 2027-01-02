@@ -78,7 +78,12 @@ class MainActivity : ComponentActivity() {
         } else {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
-        val missing = listOf(Manifest.permission.RECORD_AUDIO, audioReadPerm).filter {
+        val neededPerms = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+            listOf(Manifest.permission.RECORD_AUDIO, audioReadPerm, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            listOf(Manifest.permission.RECORD_AUDIO, audioReadPerm)
+        }
+        val missing = neededPerms.filter {
             ActivityCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {

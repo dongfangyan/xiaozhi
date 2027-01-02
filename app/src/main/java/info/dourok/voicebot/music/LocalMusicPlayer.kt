@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.edit
+import info.dourok.voicebot.device.LocalMemoryManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -331,6 +332,7 @@ object LocalMusicPlayer {
             )
             mp.setOnPreparedListener {
                 it.start()
+                LocalMemoryManager.recordTrackPlayed(appCtx, track.title)
                 _stateFlow.value = _stateFlow.value.copy(
                     currentTrack = track,
                     isPlaying = true,
@@ -342,6 +344,7 @@ object LocalMusicPlayer {
         } else {
             mp.prepare()
             mp.start()
+            LocalMemoryManager.recordTrackPlayed(appCtx, track.title)
             _stateFlow.value = _stateFlow.value.copy(
                 currentTrack = track,
                 isPlaying = true,

@@ -279,6 +279,30 @@ object OfflineCommandEngine {
             return OfflineCmdResult(true, "今天没有未完成的待办任务")
         }
 
+        // 9.8 本地记忆（查询昨天 / 打开面板 / 补记一句）
+        if (listOf("昨天干了什么", "昨天做了什么", "昨天怎么样", "读昨天", "昨天记忆").any { it in t }) {
+            val hits = LocalMemoryManager.findByQuery(context, "昨天")
+            LocalMemoryManager.panelOpenFlow.value = true
+            return if (hits.isEmpty()) {
+                OfflineCmdResult(true, "本地记忆里还没有昨天的记录，今天开始我会帮你记下来")
+            } else {
+                OfflineCmdResult(true, LocalMemoryManager.formatForSpeech(hits.first(), LocalMemoryManager.tasksOnlyFlow.value))
+            }
+        }
+        if (listOf("本地记忆", "打开记忆", "看看记忆", "打开日记").any { it in t }) {
+            LocalMemoryManager.ensureLoaded(context)
+            LocalMemoryManager.panelOpenFlow.value = true
+            val count = LocalMemoryManager.entriesFlow.value.size
+            return OfflineCmdResult(true, "已打开本地记忆，共${count}条记录")
+        }
+        if (t.startsWith("记一下") || t.startsWith("帮我记一下")) {
+            val note = t.removePrefix("帮我记一下").removePrefix("记一下").trim()
+            if (note.isNotEmpty()) {
+                LocalMemoryManager.addManualNote(context, note)
+                return OfflineCmdResult(true, "好呀，已存到平板本地记忆：$note")
+            }
+        }
+
         // 10. 场景切换
         if (SceneAutoDetector.isResetToAutoCommand(t)) {
             SceneAutoDetector.setMcpScene(null)

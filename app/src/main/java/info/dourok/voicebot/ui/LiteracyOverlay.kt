@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
+import info.dourok.voicebot.device.LocalMemoryManager
 import java.util.Locale
 
 data class LiteracyCard(
@@ -145,6 +146,7 @@ fun LiteracyOverlay(onClose: () -> Unit) {
     }
 
     fun speakCard(c: LiteracyCard) {
+        LocalMemoryManager.recordLiteracyChar(context, c.char)
         tts?.speak("${c.char}。${c.words.replace(" · ", "，")}。${c.chant}", TextToSpeech.QUEUE_FLUSH, null, "lit_${c.char}")
     }
 

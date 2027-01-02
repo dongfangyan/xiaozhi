@@ -90,6 +90,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -133,7 +135,10 @@ import kotlin.math.roundToInt
 import androidx.hilt.navigation.compose.hiltViewModel
 import info.dourok.voicebot.device.DailyTask
 import info.dourok.voicebot.device.DailyTaskManager
+import info.dourok.voicebot.device.DailyMemory
 import info.dourok.voicebot.device.DevicePowerController
+import info.dourok.voicebot.device.LocalMemoryManager
+import info.dourok.voicebot.device.OfflineVoiceRecognizer
 import info.dourok.voicebot.device.TimerManager
 import info.dourok.voicebot.device.TimerState
 import info.dourok.voicebot.music.LocalMusicPlayer
@@ -291,6 +296,7 @@ fun ChatScreen(
     LaunchedEffect(latestMsgCount) {
         val lastMsg = messages.lastOrNull() ?: return@LaunchedEffect
         val text = lastMsg.message
+        LocalMemoryManager.recordChat(context, text, lastMsg.sender == "user")
         if (SceneAutoDetector.isResetToAutoCommand(text)) {
             textSceneInfo = null
             SceneAutoDetector.setMcpScene(null)
@@ -433,7 +439,16 @@ fun ChatScreen(
     val dailyTasks by DailyTaskManager.tasksFlow.collectAsState()
     val taskStreak by DailyTaskManager.streakFlow.collectAsState()
     val runningTaskId by DailyTaskManager.runningTaskIdFlow.collectAsState()
-    LaunchedEffect(Unit) { DailyTaskManager.ensureLoaded(context) }
+    // 本地记忆（方案 A：优先外置 SD 卡 /storage/<VOL>/XiaozhiMemory/memories.json）
+    val showMemory by LocalMemoryManager.panelOpenFlow.collectAsState()
+    val memoryEntries by LocalMemoryManager.entriesFlow.collectAsState()
+    val memoryTasksOnly by LocalMemoryManager.tasksOnlyFlow.collectAsState()
+    val memoryAutoNight by LocalMemoryManager.autoNightFlow.collectAsState()
+    val memoryStoragePath by LocalMemoryManager.storagePathFlow.collectAsState()
+    LaunchedEffect(Unit) {
+        DailyTaskManager.ensureLoaded(context)
+        LocalMemoryManager.ensureLoaded(context)
+    }
     // 任务倒计时到点自动打勾（手动打勾在面板里）
     LaunchedEffect(timerState?.isFinished, runningTaskId) {
         val taskId = runningTaskId
@@ -449,12 +464,38 @@ fun ChatScreen(
     val todayKey = lastLoadedDate
     val taskDoneCount = dailyTasks.count { it.isDoneToday(todayKey) }
     val taskTotalCount = dailyTasks.size
-    LaunchedEffect(proactiveLevel, weatherSnap?.label, taskTotalCount, taskDoneCount) {
+    val currentMemoryRole = activeExternalPack?.label ?: "小智"
+    val currentWeatherSummary = weatherSnap?.let {
+        "${SceneAutoDetector.localizeWeatherLabel(0, it.label, it.scene)} ${it.tempC}°"
+    }.orEmpty()
+    val currentSceneLabel = effectiveScene?.let { sceneLabelMap[it] ?: it }.orEmpty()
+    LaunchedEffect(taskDoneCount, taskTotalCount, currentMemoryRole, currentSceneLabel, currentWeatherSummary) {
+        LocalMemoryManager.syncTodaySnapshot(
+            context = context,
+            role = currentMemoryRole,
+            scene = currentSceneLabel,
+            weather = currentWeatherSummary
+        )
+    }
+    LaunchedEffect(isScreenSleeping, memoryAutoNight) {
+        if (isScreenSleeping && memoryAutoNight) {
+            LocalMemoryManager.syncTodaySnapshot(
+                context = context,
+                role = currentMemoryRole,
+                scene = currentSceneLabel,
+                weather = currentWeatherSummary
+            )
+        }
+    }
+    LaunchedEffect(proactiveLevel, weatherSnap?.label, taskTotalCount, taskDoneCount, memoryEntries.size, memoryTasksOnly) {
         if (proactiveLevel == "安静") { proactiveHint = null; return@LaunchedEffect }
         val ws = weatherSnap
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val yesterdayCare = LocalMemoryManager.getYesterdayCareLine(context)
         proactiveHint = when {
+            hour in 7..9 && ws != null && yesterdayCare != null -> "早上好，今天${ws.tempC}°${ws.label}。$yesterdayCare"
             hour in 7..9 && ws != null -> "早上好，今天${ws.tempC}°${ws.label}，记得喝水哦"
+            hour in 7..9 && yesterdayCare != null -> "早上好～$yesterdayCare"
             ws?.scene == "rain" -> "外面下雨，出门记得带伞"
             taskTotalCount > taskDoneCount && hour >= 20 -> "还有${taskTotalCount - taskDoneCount}个任务没完成，要一起收尾吗"
             proactiveLevel == "活泼" -> "记得喝水，起来活动一下吧"
@@ -903,13 +944,13 @@ fun ChatScreen(
 
         val hintText = proactiveHint
         if (deskMode && hintText != null && hintText != dismissedProactiveHint &&
-            !showMore && !showWeather && !showTimer && !showRolePanel && !showTasks
+            !showMore && !showWeather && !showTimer && !showRolePanel && !showTasks && !showMemory
         ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(
-                        top = if (isLandscapeWide) 84.dp else 248.dp,
+                        top = if (isLandscapeWide) 62.dp else 248.dp,
                         start = 16.dp,
                         end = 16.dp
                     )
@@ -969,7 +1010,7 @@ fun ChatScreen(
         }
         val collapsedRoleName = currentRolePair?.first ?: activeExternalPack?.label?.take(2) ?: "角色"
 
-        if (deskMode && !showRolePanel && !showMore && !showWeather && !showTimer && !showTasks) {
+        if (deskMode && !showRolePanel && !showMore && !showWeather && !showTimer && !showTasks && !showMemory) {
             RoleSwitcherTab(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -988,7 +1029,7 @@ fun ChatScreen(
         }
 
         AnimatedVisibility(
-            visible = deskMode && showRolePanel && !showMore && !showWeather && !showTimer && !showTasks,
+            visible = deskMode && showRolePanel && !showMore && !showWeather && !showTimer && !showTasks && !showMemory,
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 12.dp),
@@ -1123,6 +1164,22 @@ fun ChatScreen(
                     MoreRow("主页任务卡", if (showHomeTaskCard) "显示" else "隐藏", deskTheme) {
                         setShowHomeTaskCard(!showHomeTaskCard)
                     }
+                    MoreRow(
+                        "本地记忆",
+                        if (memoryEntries.isEmpty()) "去记录" else "${memoryEntries.size} 条",
+                        deskTheme
+                    ) {
+                        showMore = false; showWeather = false; showTimer = false; showRolePanel = false
+                        DailyTaskManager.panelOpenFlow.value = false
+                        LocalMemoryManager.ensureLoaded(context, forceReprobe = true)
+                        LocalMemoryManager.syncTodaySnapshot(
+                            context = context,
+                            role = currentMemoryRole,
+                            scene = currentSceneLabel,
+                            weather = currentWeatherSummary
+                        )
+                        LocalMemoryManager.panelOpenFlow.value = true
+                    }
                     Spacer(modifier = Modifier.height(16.dp))
                     Text("手势速查", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -1180,6 +1237,39 @@ fun ChatScreen(
                     TimerManager.startTimer(context, minutes * 60, label)
                 },
                 onCancel = { TimerManager.cancel() }
+            )
+        }
+
+        // 本地记忆：居中大毛玻璃双栏面板（SD卡本地存储 / 第一人称蒸馏 / 隐私设置 / 一键清空）
+        if (showMemory) {
+            LocalMemoryPanel(
+                deskTheme = deskTheme,
+                entries = memoryEntries,
+                tasksOnly = memoryTasksOnly,
+                autoNight = memoryAutoNight,
+                storagePath = memoryStoragePath,
+                isCompactWidth = !isLandscapeWide,
+                onClose = { LocalMemoryManager.panelOpenFlow.value = false },
+                onToggleTasksOnly = { LocalMemoryManager.setTasksOnly(context, it) },
+                onToggleAutoNight = { LocalMemoryManager.setAutoNight(context, it) },
+                onClearAll = { LocalMemoryManager.clearAll(context) },
+                onDistillToday = {
+                    LocalMemoryManager.syncTodaySnapshot(
+                        context = context,
+                        role = currentMemoryRole,
+                        scene = currentSceneLabel,
+                        weather = currentWeatherSummary
+                    )
+                },
+                onAddNote = { dateKey, note ->
+                    LocalMemoryManager.addManualNote(context, note, dateKey)
+                },
+                onSpeakEntry = { entry ->
+                    OfflineVoiceRecognizer.speakLocal(
+                        context,
+                        LocalMemoryManager.formatForSpeech(entry, memoryTasksOnly)
+                    )
+                }
             )
         }
 
@@ -2801,6 +2891,14 @@ private fun DeskDockView(
                 },
             contentAlignment = Alignment.Center
         ) {
+            // 将人物、声纹音波弧、耳部发光与音符整体下移，给上方气泡留出充足空间
+            val stageShiftY = if (isCompactWidth) 40.dp else 88.dp
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .offset(y = stageShiftY),
+                contentAlignment = Alignment.Center
+            ) {
             // 02 说话音波声纹弧 + 音符 / 03 倾听耳部发光与接收波纹
             if (deviceState == DeviceState.SPEAKING || deviceState == DeviceState.LISTENING) {
                 Canvas(
@@ -2939,19 +3037,14 @@ private fun DeskDockView(
                     }
                 }
             }
+            }
         }
 
-        // 角色名 + 标语（UI稿角色下方）
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                externalPack?.label ?: "小智",
-                fontSize = 28.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary
-            )
-            Text(
-                "今天也一起加油吧~",
-                fontSize = 13.sp, color = deskTheme.textSecondary
-            )
-        }
+        // 标语（已去掉角色大号名称，给上方气泡留更多空间）
+        Text(
+            "今天也一起加油吧~",
+            fontSize = 13.sp, color = deskTheme.textSecondary
+        )
         // 状态 + 情绪/场景胶囊
         val isWebpMode = externalPack != null
         val displayEmotion = petEmotion ?: emotion
@@ -4303,6 +4396,543 @@ private fun HomeTaskCompactBar(
                             .fillMaxHeight()
                             .background(deskTheme.accent, RoundedCornerShape(50))
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalMemoryPanel(
+    deskTheme: DeskTheme,
+    entries: List<DailyMemory>,
+    tasksOnly: Boolean,
+    autoNight: Boolean,
+    storagePath: String,
+    isCompactWidth: Boolean,
+    onClose: () -> Unit,
+    onToggleTasksOnly: (Boolean) -> Unit,
+    onToggleAutoNight: (Boolean) -> Unit,
+    onClearAll: () -> Unit,
+    onDistillToday: () -> Unit,
+    onAddNote: (String, String) -> Unit,
+    onSpeakEntry: (DailyMemory) -> Unit
+) {
+    val isLight = deskTheme == DeskTheme.SAKURA_FRESH
+    val textStrong = if (isLight) Color(0xFF23304A) else deskTheme.textPrimary
+    val badgeBg = if (isLight) Color(0xFFFFE3EE) else deskTheme.accent.copy(alpha = 0.22f)
+    val badgeFg = if (isLight) Color(0xFFCF4F7B) else deskTheme.accent
+    val subCardBg = if (isLight) Color.White.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.06f)
+    val softBorder = deskTheme.textSecondary.copy(alpha = 0.16f)
+
+    var selectedDate by remember(entries.map { it.date }) {
+        mutableStateOf(entries.firstOrNull()?.date.orEmpty())
+    }
+    var showPrivacy by remember { mutableStateOf(false) }
+    var confirmClear by remember { mutableStateOf(false) }
+    var noteInput by remember { mutableStateOf("") }
+
+    val selected = entries.firstOrNull { it.date == selectedDate } ?: entries.firstOrNull()
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = if (isLight) 0.18f else 0.42f))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClose
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(if (isCompactWidth) 0.96f else 0.90f)
+                .widthIn(max = 980.dp)
+                .fillMaxHeight(if (isCompactWidth) 0.88f else 0.86f)
+                .frostedGlass(deskTheme, RoundedCornerShape(30.dp))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // 顶部标题栏
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(badgeBg, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) { Text("📖", fontSize = 18.sp) }
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text("本地记忆", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = textStrong)
+                                Box(
+                                    modifier = Modifier
+                                        .background(badgeBg, RoundedCornerShape(50))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text("全存本地 · 不上传", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = badgeFg)
+                                }
+                            }
+                            Text(
+                                "按日期自动汇总任务 / 听歌 / 识字与一句话记忆",
+                                fontSize = 11.sp,
+                                color = deskTheme.textSecondary
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (showPrivacy) badgeBg else subCardBg)
+                                .border(1.dp, if (showPrivacy) badgeFg.copy(alpha = 0.5f) else softBorder, RoundedCornerShape(50))
+                                .clickable { showPrivacy = !showPrivacy; confirmClear = false }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("🔒", fontSize = 12.sp)
+                            Text("隐私设置", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (showPrivacy) badgeFg else textStrong)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .background(subCardBg)
+                                .clickable(onClick = onClose),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "关闭本地记忆", tint = deskTheme.textSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                // 展开式隐私设置条
+                AnimatedVisibility(visible = showPrivacy) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(subCardBg)
+                            .border(1.dp, softBorder, RoundedCornerShape(20.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "存储路径：${storagePath.ifBlank { "正在检测外置 SD 卡…" }}",
+                            fontSize = 11.sp,
+                            color = deskTheme.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("只记任务，不记对话", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textStrong)
+                                    Text("开启后清空并停止保存对话原话", fontSize = 11.sp, color = deskTheme.textSecondary)
+                                }
+                                Switch(
+                                    checked = tasksOnly,
+                                    onCheckedChange = onToggleTasksOnly,
+                                    colors = SwitchDefaults.colors(checkedTrackColor = deskTheme.accent)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("息屏前自动汇总", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = textStrong)
+                                    Text("进入夜间息屏时生成当日小结", fontSize = 11.sp, color = deskTheme.textSecondary)
+                                }
+                                Switch(
+                                    checked = autoNight,
+                                    onCheckedChange = onToggleAutoNight,
+                                    colors = SwitchDefaults.colors(checkedTrackColor = deskTheme.accent)
+                                )
+                            }
+                        }
+                        if (!confirmClear) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0xFFD9534F).copy(alpha = 0.14f))
+                                    .clickable { confirmClear = true }
+                                    .padding(vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("一键清空本地记忆", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD9534F))
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("确定清空所有本地记忆？", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFD9534F), modifier = Modifier.weight(1f))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(subCardBg)
+                                        .clickable { confirmClear = false }
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                ) { Text("取消", fontSize = 12.sp, color = deskTheme.textSecondary) }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFFD9534F))
+                                        .clickable { confirmClear = false; onClearAll() }
+                                        .padding(horizontal = 14.dp, vertical = 6.dp)
+                                ) { Text("确认清空", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                            }
+                        }
+                    }
+                }
+
+                // 内容主体
+                if (selected == null) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text("🫧", fontSize = 42.sp)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("还没有本地记忆", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = textStrong)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("点击下方按钮立刻为今天生成一条记忆小结", fontSize = 12.sp, color = deskTheme.textSecondary)
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(deskTheme.accent)
+                                .clickable(onClick = onDistillToday)
+                                .padding(horizontal = 20.dp, vertical = 9.dp)
+                        ) {
+                            Text("立即生成今日记忆", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // 左栏：日期时间轴
+                        if (!isCompactWidth) {
+                            Column(
+                                modifier = Modifier
+                                    .width(214.dp)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(22.dp))
+                                    .background(subCardBg)
+                                    .border(1.dp, softBorder, RoundedCornerShape(22.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("日期时间轴", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = textStrong)
+                                    Text("${entries.size} 条", fontSize = 11.sp, color = badgeFg, fontWeight = FontWeight.SemiBold)
+                                }
+                                LazyColumn(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    items(entries) { entry ->
+                                        val active = entry.date == selected.date
+                                        val activeBorder = if (isLight) Color(0xFF6BB2F5) else deskTheme.accent
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .background(
+                                                    if (active) {
+                                                        if (isLight) Color(0xFFE9F4FF) else deskTheme.accent.copy(alpha = 0.24f)
+                                                    } else Color.Transparent
+                                                )
+                                                .border(
+                                                    if (active) 1.5.dp else 1.dp,
+                                                    if (active) activeBorder else softBorder,
+                                                    RoundedCornerShape(16.dp)
+                                                )
+                                                .clickable { selectedDate = entry.date }
+                                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(entry.date, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = textStrong)
+                                                Text(
+                                                    "${entry.role}${if (entry.scene.isNotBlank()) " · ${entry.scene}" else ""}",
+                                                    fontSize = 10.sp,
+                                                    color = deskTheme.textSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(badgeBg, RoundedCornerShape(50))
+                                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                                            ) {
+                                                Text("${entry.tasksDone}/${entry.tasksTotal}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = badgeFg)
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("记录模式", fontSize = 10.sp, color = deskTheme.textSecondary)
+                                    Text(if (tasksOnly) "仅任务" else "任务+对话", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = badgeFg)
+                                }
+                            }
+                        }
+
+                        // 右栏：当天第一人称记忆卡片
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // 顶部角色场景头
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            if (isLight) listOf(Color(0xFFFFEAF2), Color(0xFFE8F3FF))
+                                            else listOf(Color(0xFF1A3A5C), Color(0xFF282B54))
+                                        )
+                                    )
+                                    .border(1.dp, softBorder, RoundedCornerShape(20.dp))
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Text(selected.date, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = textStrong)
+                                        if (selected.scene.isNotBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .background(badgeBg, RoundedCornerShape(50))
+                                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                                            ) {
+                                                Text(selected.scene, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = badgeFg)
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        listOfNotNull(
+                                            selected.lunar.takeIf { it.isNotBlank() },
+                                            selected.weather.takeIf { it.isNotBlank() },
+                                            "${selected.role}记录"
+                                        ).joinToString(" · "),
+                                        fontSize = 11.sp,
+                                        color = deskTheme.textSecondary
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(if (isLight) Color.White.copy(alpha = 0.85f) else deskTheme.accent.copy(alpha = 0.25f))
+                                        .border(1.dp, deskTheme.accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                        .clickable { onSpeakEntry(selected) }
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text("🔊", fontSize = 13.sp)
+                                    Text("念给我听", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = textStrong)
+                                }
+                            }
+
+                            // 竖屏日期快捷切换
+                            if (isCompactWidth && entries.size > 1) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    entries.take(4).forEach { entry ->
+                                        val active = entry.date == selected.date
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .background(if (active) deskTheme.accent else subCardBg)
+                                                .clickable { selectedDate = entry.date }
+                                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(entry.date.takeLast(5), fontSize = 11.sp, color = if (active) Color.White else deskTheme.textSecondary)
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 第一人称正文
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(subCardBg)
+                                    .border(1.dp, softBorder, RoundedCornerShape(20.dp))
+                                    .padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("✨ 第一人称本地记忆", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = deskTheme.textSecondary)
+                                    Text("心情：${selected.mood}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = badgeFg)
+                                }
+                                Text(
+                                    text = selected.summary.ifBlank { LocalMemoryManager.distillSummary(selected, tasksOnly) },
+                                    fontSize = 15.sp,
+                                    lineHeight = 23.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = textStrong
+                                )
+                            }
+
+                            // 4 项统计卡片
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    "✅ 任务" to "${selected.tasksDone}/${selected.tasksTotal}",
+                                    "🎵 听歌" to if (selected.totalMusicPlays > 0) "${selected.totalMusicPlays} 首" else "0 首",
+                                    "📚 识字" to "${selected.literacyChars.size} 字",
+                                    "💬 对话" to if (tasksOnly) "已关闭" else "${selected.chatCount} 句"
+                                ).forEach { (label, value) ->
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(subCardBg)
+                                            .border(1.dp, softBorder, RoundedCornerShape(16.dp))
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(label, fontSize = 10.sp, color = deskTheme.textSecondary)
+                                        Text(value, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = textStrong)
+                                    }
+                                }
+                            }
+
+                            // 今日摘录（隐私模式开启时隐藏）
+                            if (!tasksOnly && selected.highlightQuote.isNotBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(badgeBg.copy(alpha = if (isLight) 0.55f else 0.35f))
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text("💬", fontSize = 13.sp)
+                                    Text(
+                                        "今日摘录：「${selected.highlightQuote}」",
+                                        fontSize = 12.sp,
+                                        color = textStrong,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            // 补记一句 + 立即汇总
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = noteInput,
+                                    onValueChange = { noteInput = it },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true,
+                                    placeholder = { Text("补写一句今天的记忆…", fontSize = 12.sp, color = deskTheme.textSecondary.copy(alpha = 0.7f)) },
+                                    shape = RoundedCornerShape(50),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedTextColor = textStrong,
+                                        unfocusedTextColor = textStrong,
+                                        focusedBorderColor = deskTheme.accent,
+                                        unfocusedBorderColor = softBorder
+                                    )
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(deskTheme.accent)
+                                        .clickable {
+                                            val v = noteInput.trim()
+                                            if (v.isNotEmpty()) {
+                                                onAddNote(selected.date, v)
+                                                noteInput = ""
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                ) { Text("补记", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(subCardBg)
+                                        .border(1.dp, softBorder, RoundedCornerShape(50))
+                                        .clickable(onClick = onDistillToday)
+                                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                                ) { Text("汇总", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = textStrong) }
+                            }
+                        }
+                    }
                 }
             }
         }
