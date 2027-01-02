@@ -779,18 +779,18 @@ fun ChatScreen(
 
         // 右侧角色切换栏（定稿横竖屏）：五兄弟固定席位，导入角色包后可切换，未导入置灰
         if (deskMode && !showMore) {
-            val five = listOf("米苏", "米橙", "慕思", "泡芙", "米糕")
+            val five = listOf("米苏" to "酷酷绅士", "米橙" to "活泼开朗", "慕思" to "安静陪伴", "泡芙" to "奶软贪吃", "米糕" to "呆萌晚安")
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 10.dp)
                     .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
                     .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.18f), RoundedCornerShape(28.dp))
-                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                    .padding(vertical = 12.dp, horizontal = 10.dp).width(150.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                five.forEach { name ->
+                five.forEach { (name, subtitle) ->
                     val pack = externalPacks.firstOrNull { it.label.contains(name) || it.id.contains(name, ignoreCase = true) }
                         ?: if (name == "泡芙") externalPacks.firstOrNull() else null
                     val selected = pack != null && faceMode == "EXT:${pack.id}"
@@ -821,7 +821,7 @@ fun ChatScreen(
                             )
                         }
                         Text(
-                            name,
+                            "$name · $subtitle",
                             fontSize = 11.sp,
                             color = when {
                                 selected -> deskTheme.accent
@@ -1202,11 +1202,27 @@ private fun DockItem(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val circleColor = when (label) {
+        "音乐" -> Color(0xFF9B6BE8)
+        "识字" -> Color(0xFF2FBF8F)
+        "遥控" -> Color(0xFFF2994A)
+        "主题" -> Color(0xFFF27BB5)
+        "输入" -> Color(0xFF4FB3E8)
+        else -> deskTheme.accent
+    }
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp)
     ) {
-        Icon(icon, contentDescription = label, tint = if (selected) deskTheme.accent else deskTheme.textPrimary, modifier = Modifier.size(26.dp))
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .background(circleColor.copy(alpha = if (selected) 1f else 0.85f), CircleShape)
+                .border(if (selected) 2.dp else 0.dp, Color.White.copy(alpha = 0.8f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(24.dp))
+        }
         Text(label, fontSize = 12.sp, color = if (selected) deskTheme.accent else deskTheme.textSecondary)
     }
 }
@@ -2475,6 +2491,7 @@ private fun DeskDockView(
                         useLoop = useIdleLoop && petEmotion == null
                     )
                     PaofuFace(
+                        modifier = Modifier.scale(1.25f),
                         emotion = emotion,
                         deviceState = deviceState,
                         externalFile = extFile,
