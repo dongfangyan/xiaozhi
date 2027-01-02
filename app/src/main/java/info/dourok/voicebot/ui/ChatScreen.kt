@@ -686,8 +686,11 @@ fun ChatScreen(
             }
             Surface(
                 shape = RoundedCornerShape(36.dp),
-                color = deskTheme.surface.copy(alpha = 0.72f),
-                modifier = Modifier.widthIn(max = 860.dp).fillMaxWidth().padding(vertical = 8.dp)
+                color = deskTheme.surface.copy(alpha = 0.62f),
+                shadowElevation = 16.dp,
+                modifier = Modifier
+                    .widthIn(max = 860.dp).fillMaxWidth().padding(vertical = 8.dp)
+                    .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(36.dp))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -698,10 +701,16 @@ fun ChatScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
                             onClick = { viewModel.toggleChatState() },
-                            modifier = Modifier.size(56.dp).background(
-                                if (deviceState == DeviceState.SPEAKING) Color(0xFFD9534F) else deskTheme.accent,
-                                CircleShape
-                            )
+                            modifier = Modifier.size(56.dp)
+                                .background(
+                                    Brush.verticalGradient(
+                                        if (deviceState == DeviceState.SPEAKING)
+                                            listOf(Color(0xFFF27B7B), Color(0xFFD9534F))
+                                        else listOf(Color(0xFF6EC6FF), Color(0xFF2E8FE8))
+                                    ),
+                                    CircleShape
+                                )
+                                .border(2.dp, Color.White.copy(alpha = 0.55f), CircleShape)
                         ) {
                             Icon(btnIcon, contentDescription = btnLabel, tint = Color.White)
                         }
@@ -723,15 +732,17 @@ fun ChatScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         IconButton(
                             onClick = { showWeather = false; showTimer = false; DailyTaskManager.panelOpenFlow.value = false; showMore = !showMore },
-                            modifier = Modifier.size(48.dp).background(
-                                deskTheme.accent.copy(alpha = if (showMore) 1f else 0.85f),
-                                CircleShape
-                            )
+                            modifier = Modifier.size(48.dp)
+                                .background(
+                                    if (showMore) deskTheme.accent else deskTheme.textSecondary.copy(alpha = 0.35f),
+                                    CircleShape
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape)
                         ) {
                             Icon(
                                 Icons.Default.MoreHoriz,
                                 contentDescription = "更多",
-                                tint = if (deskTheme == DeskTheme.SAKURA_FRESH || deskTheme == DeskTheme.PAOFU_COZY || deskTheme == DeskTheme.NEON_SAKURA) Color.White else Color(0xFF1A1A20),
+                                tint = Color.White,
                                 modifier = Modifier.size(28.dp)
                             )
                         }
@@ -1259,12 +1270,18 @@ private fun DockItem(
 @Composable
 private fun MoreRow(title: String, value: String, deskTheme: DeskTheme, onClick: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = deskTheme.textPrimary)
-        Text(value, fontSize = 15.sp, color = deskTheme.textSecondary)
+        Text("$value ›", fontSize = 15.sp, color = deskTheme.accent)
     }
 }
 
@@ -2270,12 +2287,12 @@ private fun SegmentedToggle(
                         RoundedCornerShape(50)
                     )
                     .clickable { onSelect(idx) }
-                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     label,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                     color = if (selected) Color.White else deskTheme.textSecondary
                 )
@@ -2968,7 +2985,7 @@ private fun HomeTaskFloatingCard(
                             ) {
                                 Text(
                                     "✓",
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = deskTheme.textPrimary
