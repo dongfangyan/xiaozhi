@@ -578,7 +578,17 @@ fun ChatScreen(
                 enabled = showMore || showWeather || showTimer || showRolePanel
             ) { showMore = false; showWeather = false; showTimer = false; showRolePanel = false }
     ) {
-        // UI稿背景装饰：暗色星光 / 亮色云朵光点
+        // 主页背景图（与音乐页同套：亮粉云 / 暗深海蓝星云）
+        val homeBg = remember(deskThemeName) {
+            runCatching {
+                context.assets.open(if (deskThemeName == "BLACK_GOLD") "ui/bg_dark.webp" else "ui/bg_light.webp").use {
+                    BitmapFactory.decodeStream(it)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        if (homeBg != null) {
+            Image(bitmap = homeBg, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
         Canvas(modifier = Modifier.fillMaxSize()) {
             val rnd = kotlin.random.Random(42)
             repeat(70) {
