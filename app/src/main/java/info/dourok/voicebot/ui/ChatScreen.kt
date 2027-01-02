@@ -825,11 +825,11 @@ fun ChatScreen(
         }
 
         // 主页「当前任务」透明悬浮卡（横屏宽屏可自由拖动，位置自动记住；点 × 关闭）
-        if (false && deskMode && isLandscapeWide && showHomeTaskCard) { // 左栏已有今日任务卡，不再叠悬浮卡
+        if (deskMode && isLandscapeWide && showHomeTaskCard) {
             HomeTaskFloatingCard(
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 20.dp)
+                    .align(Alignment.TopStart)
+                    .padding(start = 16.dp, top = 310.dp)
                     .offset { IntOffset(taskOffsetX.roundToInt(), taskOffsetY.roundToInt()) }
                     .pointerInput(maxTaskOffsetX, maxTaskHalfY) {
                         detectDragGestures(
@@ -891,51 +891,6 @@ fun ChatScreen(
                         Text("湿度 ${weatherSnap.humidity}% · 空气清新", fontSize = 13.sp, color = deskTheme.textSecondary)
                     }
                 }
-              }
-              Column(
-                modifier = Modifier.fillMaxWidth()
-                    .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-              ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("📋 今日任务", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
-                    Surface(shape = RoundedCornerShape(50), color = deskTheme.accent.copy(alpha = 0.18f)) {
-                        Text("$taskDoneCount/$taskTotalCount", fontSize = 13.sp, color = deskTheme.accent,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
-                    }
-                }
-                Box(
-                    Modifier.fillMaxWidth().height(8.dp)
-                        .background(deskTheme.textSecondary.copy(alpha = 0.25f), RoundedCornerShape(50))
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(if (taskTotalCount == 0) 0f else taskDoneCount.toFloat() / taskTotalCount)
-                            .height(8.dp)
-                            .background(
-                                Brush.horizontalGradient(listOf(Color(0xFFF27BB5), deskTheme.accent)),
-                                RoundedCornerShape(50)
-                            )
-                    )
-                }
-                dailyTasks.take(5).forEach { task ->
-                    val done = task.isDoneToday(todayKey)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (done) "☑" else "☐", fontSize = 16.sp, color = if (done) deskTheme.accent else deskTheme.textSecondary)
-                        Text(
-                            task.title,
-                            fontSize = 14.sp,
-                            color = if (done) deskTheme.textSecondary else deskTheme.textPrimary,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                Text(
-                    "查看全部任务 ›",
-                    fontSize = 14.sp, color = deskTheme.accent,
-                    modifier = Modifier.clickable { openTasksPanel() }.padding(top = 4.dp)
-                )
               }
             }
         }
