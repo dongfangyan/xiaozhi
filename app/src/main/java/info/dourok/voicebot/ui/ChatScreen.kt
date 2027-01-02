@@ -777,6 +777,35 @@ fun ChatScreen(
             )
         }
 
+        // 横屏三栏左栏：时钟+天气信息卡（对齐UI稿左栏）
+        if (deskMode && isLandscapeWide) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 16.dp, top = 72.dp)
+                    .width(230.dp)
+                    .background(deskTheme.surface.copy(alpha = 0.5f), RoundedCornerShape(28.dp))
+                    .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.18f), RoundedCornerShape(28.dp))
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(clockText, fontSize = 52.sp, fontWeight = FontWeight.Light, color = deskTheme.textPrimary)
+                Text(dateText, fontSize = 16.sp, color = deskTheme.textSecondary)
+                if (weatherSnap != null) {
+                    Text(
+                        "${weatherSnap.tempC}° ${weatherSnap.label}",
+                        fontSize = 28.sp, fontWeight = FontWeight.SemiBold, color = deskTheme.textPrimary
+                    )
+                    Text(
+                        listOf(weatherSnap.area, "↑${weatherSnap.maxTempC}° / ↓${weatherSnap.minTempC}°")
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                        fontSize = 14.sp, color = deskTheme.textSecondary
+                    )
+                }
+                Text("今日任务 $taskDoneCount/$taskTotalCount", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+            }
+        }
+
         // 右侧角色切换栏（定稿横竖屏）：五兄弟固定席位，导入角色包后可切换，未导入置灰
         if (deskMode && !showMore) {
             val five = listOf("米苏" to "酷酷绅士", "米橙" to "活泼开朗", "慕思" to "安静陪伴", "泡芙" to "奶软贪吃", "米糕" to "呆萌晚安")
@@ -2336,12 +2365,16 @@ private fun DeskDockView(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(
+                start = if (isCompactWidth) 0.dp else 250.dp,
+                end = if (isCompactWidth) 0.dp else 175.dp,
+                top = 4.dp, bottom = 4.dp
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        // 顶部时钟（轻点本地报时） + 方案 A 放大毛玻璃天气卡片 + 倒计时胶囊
-        Row(
+        // 顶部时钟（横屏已移左栏，竖屏保留顶部）
+        if (isCompactWidth) Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (isCompactWidth) 12.dp else 22.dp)
         ) {
