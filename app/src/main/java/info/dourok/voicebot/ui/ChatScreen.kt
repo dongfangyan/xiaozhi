@@ -503,8 +503,35 @@ fun ChatScreen(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
             ) {
+                // 定稿顶部切换：矢量|角色、亮色|暗色|自动（老功能入口不变）
+                SegmentedToggle(
+                    options = listOf("矢量", "角色"),
+                    selectedIndex = if (faceMode == "ROBOT" || faceMode == "EMOJI") 0 else 1,
+                    deskTheme = deskTheme
+                ) { idx ->
+                    if (idx == 0) viewModel.setFaceMode("ROBOT")
+                    else {
+                        val firstExt = externalPacks.firstOrNull()
+                        if (firstExt != null) viewModel.setFaceMode("EXT:${firstExt.id}")
+                    }
+                }
+                SegmentedToggle(
+                    options = listOf("亮色", "暗色", "自动"),
+                    selectedIndex = when {
+                        autoDayNight -> 2
+                        deskThemeName == "BLACK_GOLD" -> 1
+                        else -> 0
+                    },
+                    deskTheme = deskTheme
+                ) { idx ->
+                    when (idx) {
+                        0 -> { viewModel.setAutoDayNight(false); viewModel.setDeskTheme("SAKURA_FRESH") }
+                        1 -> { viewModel.setAutoDayNight(false); viewModel.setDeskTheme("BLACK_GOLD") }
+                        else -> viewModel.setAutoDayNight(true)
+                    }
+                }
                 // 设置单独放右上角，加大点击区，与其他按钮拉开距离防误触
                 IconButton(
                     onClick = onOpenSettings,
@@ -750,6 +777,45 @@ fun ChatScreen(
             )
         }
 
+        // 右侧角色切换栏（定稿横竖屏）：外置角色包一键切换，矢量模式下也可切回角色
+        if (deskMode && externalPacks.isNotEmpty() && !showMore) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 10.dp)
+                    .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(28.dp))
+                    .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.18f), RoundedCornerShape(28.dp))
+                    .padding(vertical = 10.dp, horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                externalPacks.forEach { pack ->
+                    val selected = faceMode == "EXT:${pack.id}"
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .background(
+                                    if (selected) deskTheme.accent.copy(alpha = 0.35f)
+                                    else deskTheme.surface.copy(alpha = 0.6f),
+                                    CircleShape
+                                )
+                                .border(
+                                    if (selected) 2.dp else 1.dp,
+                                    if (selected) deskTheme.accent else deskTheme.textSecondary.copy(alpha = 0.25f),
+                                    CircleShape
+                                )
+                                .clickable { viewModel.setFaceMode("EXT:${pack.id}") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(pack.label.take(1), fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                        }
+                        Text(pack.label, fontSize = 10.sp, color = if (selected) deskTheme.accent else deskTheme.textSecondary)
+                    }
+                }
+            }
+        }
+
         // 更多：右侧滑入毛玻璃条，不遮挡左侧表情区与底部 Dock
         AnimatedVisibility(
             visible = showMore,
@@ -847,6 +913,21 @@ fun ChatScreen(
                     }
                     MoreRow("主页任务卡", if (showHomeTaskCard) "显示" else "隐藏", deskTheme) {
                         setShowHomeTaskCard(!showHomeTaskCard)
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text("手势速查", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                    Spacer(modifier = Modifier.height(6.dp))
+                    listOf(
+                        "左滑" to "换角色", "右滑" to "换场景", "上滑" to "打开更多",
+                        "下滑" to "息屏", "双击" to "切换表情", "轻点脸蛋" to "互动"
+                    ).forEach { (gesture, action) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(gesture, fontSize = 14.sp, color = deskTheme.textPrimary)
+                            Text(action, fontSize = 14.sp, color = deskTheme.textSecondary)
+                        }
                     }
                     Spacer(modifier = Modifier.height(24.dp))
                 }
@@ -990,6 +1071,107 @@ fun ChatScreen(
 
         if (showLiteracy) {
             LiteracyOverlay(onClose = { LiteracyState.openFlow.value = false })
+        }
+
+        // 息屏时钟（定稿）：夜里只留大时钟、日期、明天天气和睡着的角色，轻点唤醒
+        if (isScreenSleeping) {
+            NightClockOverlay(
+                clockText = clockText,
+                dateText = dateText,
+                weatherSnap = weatherSnap,
+                externalPack = activeExternalPack,
+                onWake = { DevicePowerController.screenSleepFlow.value = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun NightClockOverlay(
+    clockText: String,
+    dateText: String,
+    weatherSnap: WeatherSnapshot?,
+    externalPack: ExternalThemePack?,
+    onWake: () -> Unit
+) {
+    val isLandscape = LocalConfiguration.current.screenWidthDp >= LocalConfiguration.current.screenHeightDp
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF04101F), Color(0xFF071426))))
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onWake
+            )
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        if (isLandscape) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                NightClockText(clockText, dateText, weatherSnap)
+                NightClockCharacter(externalPack)
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(24.dp)
+            ) {
+                NightClockText(clockText, dateText, weatherSnap)
+                NightClockCharacter(externalPack)
+            }
+        }
+        Text(
+            "轻点唤醒",
+            fontSize = 14.sp,
+            color = Color(0xFF7E97AD),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+}
+
+@Composable
+private fun NightClockText(clockText: String, dateText: String, weatherSnap: WeatherSnapshot?) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(clockText, fontSize = 96.sp, fontWeight = FontWeight.Light, color = Color(0xFFF2EDE4))
+        Text(dateText, fontSize = 22.sp, color = Color(0xFFC8D6E2))
+        if (weatherSnap != null) {
+            val range = if (weatherSnap.minTempC.isNotBlank() && weatherSnap.maxTempC.isNotBlank())
+                " ${weatherSnap.minTempC}-${weatherSnap.maxTempC}°C" else ""
+            Text(
+                "明天 ${weatherSnap.label}$range",
+                fontSize = 18.sp,
+                color = Color(0xFF9FB8CC)
+            )
+        }
+    }
+}
+
+@Composable
+private fun NightClockCharacter(externalPack: ExternalThemePack?) {
+    Box(modifier = Modifier.size(260.dp), contentAlignment = Alignment.Center) {
+        if (externalPack != null) {
+            val sleepFile = externalPack.resolveFile(
+                emotion = "sleepy",
+                deviceState = DeviceState.IDLE,
+                scene = "night",
+                useLoop = false
+            )
+            PaofuFace(
+                emotion = "sleepy",
+                deviceState = DeviceState.IDLE,
+                externalFile = sleepFile,
+                petEmotion = null,
+                petPulseKey = 0,
+                scene = "night",
+                onIdleChanged = {}
+            )
+        } else {
+            Text("🌙💤", fontSize = 72.sp)
         }
     }
 }
@@ -1997,6 +2179,43 @@ private fun NewTaskDialog(
                         textAlign = TextAlign.Center
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentedToggle(
+    options: List<String>,
+    selectedIndex: Int,
+    deskTheme: DeskTheme,
+    onSelect: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(50))
+            .border(1.dp, deskTheme.textSecondary.copy(alpha = 0.18f), RoundedCornerShape(50))
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        options.forEachIndexed { idx, label ->
+            val selected = idx == selectedIndex
+            Box(
+                modifier = Modifier
+                    .background(
+                        if (selected) deskTheme.accent else Color.Transparent,
+                        RoundedCornerShape(50)
+                    )
+                    .clickable { onSelect(idx) }
+                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    label,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                    color = if (selected) Color.White else deskTheme.textSecondary
+                )
             }
         }
     }

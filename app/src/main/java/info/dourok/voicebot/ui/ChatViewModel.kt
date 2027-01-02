@@ -767,6 +767,23 @@ class ChatViewMode @Inject constructor(
             .edit().putString("desk_theme", next).apply()
     }
 
+    fun setFaceMode(mode: String) {
+        faceModeFlow.value = mode
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .edit().putString("face_mode", mode).apply()
+    }
+
+    fun setDeskTheme(name: String) {
+        deskThemeNameFlow.value = name
+        AppThemeState.isDarkFlow.value = name == "BLACK_GOLD"
+        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
+            .edit().putString("desk_theme", name).apply()
+    }
+
+    fun setAutoDayNight(enabled: Boolean) {
+        if (autoDayNightFlow.value != enabled) toggleAutoDayNight()
+    }
+
     fun toggleChatState() {
         viewModelScope.launch {
             when (deviceState) {

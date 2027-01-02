@@ -123,16 +123,17 @@ enum class DeskTheme(
         textSecondary = Color(0xFF96828C)
     ),
     BLACK_GOLD(
-        label = "黑金",
-        bgTop = Color(0xFF1A1A20),
-        bgBottom = Color(0xFF141418),
-        surface = Color(0xFF221E26),
+        // 定稿暗色：深海蓝（枚举名保留兼容旧存档）
+        label = "深海蓝",
+        bgTop = Color(0xFF071426),
+        bgBottom = Color(0xFF0B2A4A),
+        surface = Color(0xFF102A44),
         eyeColor = Color(0xFFF5F1EA),
-        eyeGlow = Color(0xFFD8C9B2),
-        accent = Color(0xFFD8C9B2),
+        eyeGlow = Color(0xFF56B8E8),
+        accent = Color(0xFF4FB3E8),
         cheekColor = Color(0xFFFFA6B3),
-        textPrimary = Color(0xFFF5F1EA),
-        textSecondary = Color(0xFFA8A29B)
+        textPrimary = Color(0xFFF2F7FC),
+        textSecondary = Color(0xFF9FB8CC)
     )
 }
 
