@@ -21,6 +21,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -491,6 +492,21 @@ fun ChatScreen(
                 enabled = showMore || showWeather || showTimer
             ) { showMore = false; showWeather = false; showTimer = false }
     ) {
+        // UI稿背景装饰：暗色星光 / 亮色云朵光点
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val rnd = kotlin.random.Random(42)
+            repeat(70) {
+                val x = rnd.nextFloat() * size.width
+                val y = rnd.nextFloat() * size.height
+                val r = 1.5f + rnd.nextFloat() * 3.5f
+                drawCircle(
+                    color = if (deskThemeName == "BLACK_GOLD") Color.White.copy(alpha = 0.25f + rnd.nextFloat() * 0.5f)
+                    else Color(0xFFFFC7D6).copy(alpha = 0.35f),
+                    radius = r,
+                    center = androidx.compose.ui.geometry.Offset(x, y)
+                )
+            }
+        }
         // 已去掉角色场景自带背景，统一使用 App 双主题渐变（少女清新粉白 / 黑金）
         Column(
             modifier = Modifier
@@ -851,6 +867,20 @@ fun ChatScreen(
                     )
                 }
                 Text("今日任务 $taskDoneCount/$taskTotalCount", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
+                Box(
+                    Modifier.fillMaxWidth().height(8.dp)
+                        .background(deskTheme.textSecondary.copy(alpha = 0.25f), RoundedCornerShape(50))
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(if (taskTotalCount == 0) 0f else taskDoneCount.toFloat() / taskTotalCount)
+                            .height(8.dp)
+                            .background(
+                                Brush.horizontalGradient(listOf(Color(0xFFF27BB5), deskTheme.accent)),
+                                RoundedCornerShape(50)
+                            )
+                    )
+                }
                 dailyTasks.take(5).forEach { task ->
                     val done = task.isDoneToday(todayKey)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2670,6 +2700,24 @@ private fun DeskDockView(
                 "今天也一起加油吧~",
                 fontSize = 13.sp, color = deskTheme.textSecondary
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 6.dp)) {
+                listOf("♡ 抱抱" to "loving", "✦ 逗逗它" to "funny").forEach { (label, emo) ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = deskTheme.surface.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .border(1.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(50))
+                            .clickable {
+                                petEmotion = emo
+                                petHint = if (emo == "loving") "贴贴~ 最喜欢你啦" else "哈哈好痒呀！"
+                                petPulseKey++
+                            }
+                    ) {
+                        Text(label, fontSize = 14.sp, color = deskTheme.textPrimary,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp))
+                    }
+                }
+            }
         }
         // 状态 + 情绪/场景胶囊
         val isWebpMode = externalPack != null
