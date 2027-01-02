@@ -1,6 +1,10 @@
 package info.dourok.voicebot.ui
 
 import android.app.Activity
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.Image
+import android.graphics.BitmapFactory
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -625,6 +629,7 @@ fun ChatScreen(
                     onSwipeUp = { showMore = true },
                     onSwipeDown = { DevicePowerController.screenSleepFlow.value = true },
                     onDoubleTapFace = { viewModel.previewNextEmotion() },
+                    onExpandDialogue = { viewModel.toggleDeskMode() },
                     isDisconnected = isDisconnected,
                     onTapReconnect = { viewModel.reconnectNow() },
                     isCompactWidth = !isLandscapeWide,
@@ -865,6 +870,9 @@ fun ChatScreen(
                             .filter { it.isNotBlank() }.joinToString(" · "),
                         fontSize = 14.sp, color = deskTheme.textSecondary
                     )
+                    if (weatherSnap.humidity.isNotBlank()) {
+                        Text("湿度 ${weatherSnap.humidity}% · 空气清新", fontSize = 13.sp, color = deskTheme.textSecondary)
+                    }
                 }
                 Text("今日任务 $taskDoneCount/$taskTotalCount", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = deskTheme.textPrimary)
                 Box(
@@ -932,12 +940,29 @@ fun ChatScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                name.take(1),
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (pack != null) deskTheme.textPrimary else deskTheme.textSecondary.copy(alpha = 0.45f)
-                            )
+                            val avatarBmp = remember(pack?.id) {
+                                pack?.let {
+                                    runCatching {
+                                        val f = it.resolveFile("happy", DeviceState.IDLE, null, false)
+                                        BitmapFactory.decodeFile(f.absolutePath)
+                                    }.getOrNull()
+                                }
+                            }
+                            if (avatarBmp != null) {
+                                Image(
+                                    bitmap = avatarBmp.asImageBitmap(),
+                                    contentDescription = name,
+                                    modifier = Modifier.size(44.dp).clip(CircleShape),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Text(
+                                    name.take(1),
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (pack != null) deskTheme.textPrimary else deskTheme.textSecondary.copy(alpha = 0.45f)
+                                )
+                            }
                         }
                         Text(
                             "$name · $subtitle",
@@ -2411,6 +2436,7 @@ private fun DeskDockView(
     onSwipeUp: () -> Unit = {},
     onSwipeDown: () -> Unit = {},
     onDoubleTapFace: () -> Unit = {},
+    onExpandDialogue: () -> Unit = {},
     onTapEmoji: () -> Unit
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "emoji_pulse")
@@ -2640,6 +2666,18 @@ private fun DeskDockView(
                 },
             contentAlignment = Alignment.Center
         ) {
+            Canvas(modifier = Modifier.fillMaxWidth().height(90.dp).align(Alignment.BottomCenter)) {
+                drawOval(
+                    color = deskTheme.accent.copy(alpha = 0.28f),
+                    topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.18f, size.height * 0.25f),
+                    size = androidx.compose.ui.geometry.Size(size.width * 0.64f, size.height * 0.55f)
+                )
+                drawOval(
+                    color = Color.White.copy(alpha = 0.18f),
+                    topLeft = androidx.compose.ui.geometry.Offset(size.width * 0.3f, size.height * 0.38f),
+                    size = androidx.compose.ui.geometry.Size(size.width * 0.4f, size.height * 0.32f)
+                )
+            }
             when {
                 externalPack != null -> {
                     val activeScene = if (petEmotion != null) null else scene
@@ -2849,7 +2887,14 @@ private fun DeskDockView(
                         }
                     }
                 }
-            } else if (lastUserText.isBlank()) {
+            }
+            Text(
+                "查看全部对话 ›",
+                fontSize = 13.sp,
+                color = deskTheme.accent,
+                modifier = Modifier.clickable(onClick = onExpandDialogue).padding(vertical = 2.dp)
+            )
+            if (false) {
                 Text(
                     text = "试试说：“打开B站”、“打开投屏”、“现在几点电量多少”",
                     style = MaterialTheme.typography.bodySmall,
