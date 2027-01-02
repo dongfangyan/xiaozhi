@@ -99,6 +99,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -411,6 +412,19 @@ fun ChatScreen(
     }
 
     var showMore by remember { mutableStateOf(false) }
+    var proactiveLevel by remember { mutableStateOf(context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).getString("proactive_level", "适中") ?: "适中") }
+    var proactiveHint by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(proactiveLevel, weatherSnap?.label, taskTotalCount) {
+        if (proactiveLevel == "安静") { proactiveHint = null; return@LaunchedEffect }
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        proactiveHint = when {
+            hour in 7..9 && weatherSnap != null -> "早上好，今天${weatherSnap.tempC}°${weatherSnap.label}，记得喝水哦"
+            weatherSnap?.scene == "rain" -> "外面下雨，出门记得带伞"
+            taskTotalCount > taskDoneCount && hour >= 20 -> "还有${taskTotalCount - taskDoneCount}个任务没完成，要一起收尾吗"
+            proactiveLevel == "活泼" -> "记得喝水，起来活动一下吧"
+            else -> null
+        }
+    }
     var showWeather by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
     var showRolePanel by remember { mutableStateOf(false) }
@@ -1002,6 +1016,10 @@ fun ChatScreen(
                         }
                     }
                     MoreRow("主题", deskTheme.label, deskTheme) { viewModel.toggleDeskTheme() }
+                    MoreRow("主动关心", proactiveLevel, deskTheme) {
+                        proactiveLevel = when (proactiveLevel) { "安静" -> "适中"; "适中" -> "活泼"; else -> "安静" }
+                        context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE).edit().putString("proactive_level", proactiveLevel).apply()
+                    }
                     MoreRow("昼夜自动", if (autoDayNight) "开启(22-7点)" else "关闭", deskTheme) { viewModel.toggleAutoDayNight() }
                     MoreRow("音色", "去控制台", deskTheme) {
                         runCatching {
@@ -2428,6 +2446,19 @@ private fun DeskDockView(
         ),
         label = "emoji_scale"
     )
+    // 伪Live2D呼吸：待机慢呼吸+轻摆，说话快浮动，倾听歪头
+    val breathScale = emojiScale
+    val swayDeg by infiniteTransition.animateFloat(
+        initialValue = -1.2f, targetValue = 1.2f,
+        animationSpec = infiniteRepeatable(tween(2600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "sway"
+    )
+    val headTilt = if (deviceState == DeviceState.LISTENING) -4f else swayDeg
+    val bounceDp by infiniteTransition.animateFloat(
+        initialValue = 0f, targetValue = if (deviceState == DeviceState.SPEAKING) -8f else -3f,
+        animationSpec = infiniteRepeatable(tween(if (deviceState == DeviceState.SPEAKING) 420 else 2200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "bounce"
+    )
 
     var petEmotion by remember { mutableStateOf<String?>(null) }
     var petHint by remember { mutableStateOf<String?>(null) }
@@ -2657,7 +2688,7 @@ private fun DeskDockView(
                         useLoop = useIdleLoop && petEmotion == null
                     )
                     PaofuFace(
-                        modifier = Modifier.scale(1.45f),
+                        modifier = Modifier.offset(y = bounceDp.dp).rotate(headTilt).scale(1.45f * breathScale),
                         emotion = emotion,
                         deviceState = deviceState,
                         externalFile = extFile,
@@ -2669,6 +2700,7 @@ private fun DeskDockView(
                 }
                 faceMode == "ROBOT" || faceMode.startsWith("EXT:") -> {
                     RobotFace(
+                        modifier = Modifier.offset(y = bounceDp.dp).rotate(headTilt).scale(breathScale),
                         emotion = emotion,
                         deviceState = deviceState,
                         theme = deskTheme,
