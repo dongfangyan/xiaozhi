@@ -175,29 +175,15 @@ fun MusicScreen(
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(theme.bgTop, theme.bgBottom)))
     ) {
-        // UI稿背景：渐变+云朵/星云光晕+星点（代码绘制，贴近稿子氛围）
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width; val h = size.height
-            val glow = if (isDark) Color(0xFF3E6FB5) else Color(0xFFF6B8D0)
-            val glow2 = if (isDark) Color(0xFF7A5FBF) else Color(0xFFA8C8F0)
-            drawCircle(glow.copy(alpha = 0.35f), w * 0.45f, Offset(w * 0.15f, h * 0.1f))
-            drawCircle(glow2.copy(alpha = 0.30f), w * 0.5f, Offset(w * 0.9f, h * 0.25f))
-            drawCircle(glow.copy(alpha = 0.25f), w * 0.55f, Offset(w * 0.5f, h * 1.05f))
-            // 底部云朵
-            val cloud = if (isDark) Color(0xFF1B3358).copy(alpha = 0.8f) else Color.White.copy(alpha = 0.75f)
-            listOf(0.05f to 0.96f, 0.3f to 1.0f, 0.55f to 0.95f, 0.8f to 1.0f, 1.0f to 0.96f).forEach { (x, y) ->
-                drawOval(cloud, Offset(w * x - w * 0.18f, h * y - h * 0.07f), Size(w * 0.36f, h * 0.14f))
-            }
-            // 星点
-            val rnd = kotlin.random.Random(42)
-            repeat(90) {
-                drawCircle(Color.White.copy(alpha = rnd.nextFloat() * 0.7f + 0.2f),
-                    rnd.nextFloat() * 3f + 1f, Offset(rnd.nextFloat() * w, rnd.nextFloat() * h * 0.8f))
-            }
-            if (isDark) { // 月亮
-                drawCircle(Color(0xFFF5E6B8), w * 0.035f, Offset(w * 0.88f, h * 0.12f))
-                drawCircle(theme.bgTop, w * 0.03f, Offset(w * 0.895f, h * 0.105f))
-            }
+        val bgBitmap = remember(isDark) {
+            runCatching {
+                context.assets.open(if (isDark) "ui/bg_dark.webp" else "ui/bg_light.webp").use {
+                    BitmapFactory.decodeStream(it)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        if (bgBitmap != null) {
+            Image(bitmap = bgBitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }
         Column(
             modifier = Modifier
