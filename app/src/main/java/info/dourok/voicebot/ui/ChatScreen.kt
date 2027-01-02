@@ -2529,27 +2529,29 @@ private fun SegmentedToggle(
 ) {
     Row(
         modifier = Modifier
-            .background(deskTheme.surface.copy(alpha = 0.55f), RoundedCornerShape(50))
-            .padding(3.dp),
+            .shadow(8.dp, RoundedCornerShape(50))
+            .background(Color.White.copy(alpha = 0.65f), RoundedCornerShape(50))
+            .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         options.forEachIndexed { idx, label ->
             val selected = idx == selectedIndex
             Box(
                 modifier = Modifier
+                    .shadow(if (selected) 6.dp else 0.dp, RoundedCornerShape(50))
                     .background(
-                        if (selected) deskTheme.accent else Color.Transparent,
+                        if (selected) Brush.verticalGradient(listOf(Color.White, Color(0xFFEAF2FF))) else Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent)),
                         RoundedCornerShape(50)
                     )
                     .clickable { onSelect(idx) }
-                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     label,
                     fontSize = 14.sp,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                    color = if (selected) Color.White else deskTheme.textSecondary
+                    color = if (selected) Color(0xFF2E6FE8) else deskTheme.textSecondary
                 )
             }
         }
